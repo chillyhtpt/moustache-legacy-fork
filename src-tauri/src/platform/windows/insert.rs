@@ -11,8 +11,8 @@ use handy_keys::Modifiers;
 use super::keycode::{VK_INSERT, VK_RETURN};
 use super::{clipboard, focus, hook, input, process};
 use crate::platform::{
-    CopyReason, InsertOptions, InsertOutcome, InsertText, PasteKey, PlatformError,
-    SyntheticKey, TextInserter,
+    CopyReason, InsertOptions, InsertOutcome, InsertText, PasteKey, PlatformError, SyntheticKey,
+    TextInserter,
 };
 
 const VK_A: u16 = 0x41;
@@ -76,17 +76,16 @@ impl TextInserter for WinInserter {
         text: &InsertText,
         options: &InsertOptions,
     ) -> Result<InsertOutcome, PlatformError> {
-        // Always place the transcribed text on the clipboard so user never loses it
-        let _ = clipboard::write_text(text, false);
-
         if process::foreground_pid().is_some_and(process::above_own_integrity) {
             return self.copy_instead(text, CopyReason::Elevated);
         }
 
-        // Restore focus to the remembered target application where dictation started
-        if let Some(target) = focus::remembered_target_window() {
+        // Restore focus only if another window took foreground while dictating.
+        if let Some(target) = focus::remembered_target_window()
+            && process::foreground_window() != Some(target)
+        {
             process::set_foreground_window(target);
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(35));
         }
 
         let parts: Vec<InsertText> = match options.split {
@@ -99,16 +98,24 @@ impl TextInserter for WinInserter {
         };
         let pause = options.split.map_or(Duration::ZERO, |split| split.pause);
         wait_for_release();
-        for (index, part) in parts.iter().enumerate() {
-            if index > 0 {
-                // Each part reaches the app as its own paste.
-                std::thread::sleep(pause);
+        if parts.len() <= 1 {
+            if let Err(err) = clipboard::write_text(text, false) {
+                return Err(err);
             }
-            let _ = clipboard::write_text(part, true)?;
             paste(options.paste_key)?;
+        } else {
+            // Keep the full text on the clipboard even if a split paste fails partway.
+            let _ = clipboard::write_text(text, false);
+            for (index, part) in parts.iter().enumerate() {
+                if index > 0 {
+                    // Each part reaches the app as its own paste.
+                    std::thread::sleep(pause);
+                }
+                let _ = clipboard::write_text(part, true)?;
+                paste(options.paste_key)?;
+            }
+            let _ = clipboard::write_text(text, false);
         }
-        // Keep the transcribed text on the clipboard as requested
-        let _ = clipboard::write_text(text, false);
         Ok(InsertOutcome::Pasted)
     }
 

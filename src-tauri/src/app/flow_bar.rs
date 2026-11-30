@@ -8,12 +8,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::{
-    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, Runtime, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
-};
 #[allow(unused_imports)]
 use tauri::PhysicalSize;
+use tauri::{
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
 use super::events::FLOW_BAR_HOVER_EVENT;
 use super::flow_bar_place::{self, Area, Spacing};
@@ -23,19 +23,19 @@ use crate::t;
 
 pub const FLOW_BAR_LABEL: &str = "flow-bar";
 
-/// Logical size before the webview reports its own.
-const INITIAL_SIZE: (f64, f64) = (72.0, 28.0);
+/// Logical size before the webview reports its own (72×28 pill + 8×6 padding each side).
+const INITIAL_SIZE: (f64, f64) = (88.0, 40.0);
 const MAX_SIZE: (f64, f64) = (480.0, 320.0);
 /// The pill's height with its padding, in logical points.
-const PILL_HEIGHT: f64 = 28.0;
-/// Gap between the bar and the Dock or screen edge, in logical points.
-const MARGIN: f64 = 10.0;
-/// Room between the pill and the ends of its edge for the language chips
-/// and the menu, in logical points.
-const ROOM: f64 = 200.0;
+const PILL_HEIGHT: f64 = 40.0;
+/// Gap between the bar and the Dock/taskbar or screen edge, in logical points.
+const MARGIN: f64 = 8.0;
+/// Resting size ceiling: while larger than this (recording, card, menu), don't jump displays.
+const RESTING_MAX_SIZE: (f64, f64) = (112.0, 56.0);
+const ROOM: f64 = 0.0;
 /// How often the bar checks where the cursor is: over the bar (hover) or on
 /// another display.
-const TRACK_INTERVAL: Duration = Duration::from_millis(100);
+const TRACK_INTERVAL: Duration = Duration::from_millis(60);
 
 /// What the bar's placement remembers between calls.
 pub struct FlowBarState {
@@ -44,6 +44,8 @@ pub struct FlowBarState {
     size: Mutex<Option<(f64, f64)>>,
     /// The work area it was last placed on.
     area: Mutex<Option<Area>>,
+    /// Last applied physical bounds `(x, y, w, h)` to skip redundant native moves.
+    bounds: Mutex<Option<(i32, i32, u32, u32)>>,
     dragging: Mutex<bool>,
     hovered: Mutex<bool>,
 }
@@ -72,6 +74,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, settings: Arc<SettingsStore>) -> t
         settings,
         size: Mutex::new(Some(INITIAL_SIZE)),
         area: Mutex::new(None),
+        bounds: Mutex::new(None),
         dragging: Mutex::new(false),
         hovered: Mutex::new(false),
     });
@@ -115,6 +118,7 @@ pub fn resize<R: Runtime>(app: &AppHandle<R>, width: f64, height: f64) {
         };
         if width < 1.0 || height < 1.0 {
             *lock(&state.size) = None;
+            *lock(&state.bounds) = None;
             platform::flow_bar::set_visible(app, FLOW_BAR_LABEL, false);
             return;
         }
@@ -150,19 +154,31 @@ fn cursor_monitor<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Option
     }
 }
 
-/// The display the bar should sit on: its current display, falling back to the cursor's or primary.
-fn target_monitor<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Option<Monitor>> {
+/// The display the bar should sit on: its current display when already placed,
+/// or the cursor's display on initial placement / primary fallback.
+fn target_monitor<R: Runtime>(
+    window: &WebviewWindow<R>,
+    state: &FlowBarState,
+) -> tauri::Result<Option<Monitor>> {
+    if lock(&state.area).is_some()
+        && let Ok(Some(current)) = window.current_monitor()
+    {
+        return Ok(Some(current));
+    }
+    if let Ok(Some(cursor)) = cursor_monitor(window) {
+        return Ok(Some(cursor));
+    }
     if let Ok(Some(current)) = window.current_monitor() {
         return Ok(Some(current));
     }
-    cursor_monitor(window)
+    window.primary_monitor()
 }
 
 fn place<R: Runtime>(window: &WebviewWindow<R>, state: &FlowBarState) -> tauri::Result<()> {
     let Some((width, height)) = *lock(&state.size) else {
         return Ok(());
     };
-    let Some(monitor) = target_monitor(window)? else {
+    let Some(monitor) = target_monitor(window, state)? else {
         return Ok(());
     };
     let scale = monitor.scale_factor();
@@ -185,16 +201,15 @@ fn place<R: Runtime>(window: &WebviewWindow<R>, state: &FlowBarState) -> tauri::
     let target_h = (height * scale).round() as u32;
     let target_x = x.round() as i32;
     let target_y = y.round() as i32;
+    let next_bounds = (target_x, target_y, target_w, target_h);
+    if *lock(&state.bounds) == Some(next_bounds) {
+        return Ok(());
+    }
+    *lock(&state.bounds) = Some(next_bounds);
 
     #[cfg(target_os = "windows")]
     {
-        crate::platform::flow_bar::set_bounds(
-            window,
-            target_x,
-            target_y,
-            target_w,
-            target_h,
-        );
+        crate::platform::flow_bar::set_bounds(window, target_x, target_y, target_w, target_h);
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -217,20 +232,31 @@ pub fn drag<R: Runtime>(app: &AppHandle<R>, ended: bool) {
         };
         if !ended {
             *lock(&state.dragging) = true;
+            *lock(&state.bounds) = None;
+            if std::mem::replace(&mut *lock(&state.hovered), false) {
+                let _ = app.emit_to(FLOW_BAR_LABEL, FLOW_BAR_HOVER_EVENT, false);
+            }
             if let (Ok(size), Some(_)) = (window.outer_size(), *lock(&state.size)) {
+                let scale = cursor_monitor(&window)
+                    .ok()
+                    .flatten()
+                    .map_or(1.0, |m| m.scale_factor());
+                let pill_offset = (PILL_HEIGHT * scale / 2.0).min(f64::from(size.height) / 2.0);
                 let x = cursor.x - f64::from(size.width) / 2.0;
-                let y = cursor.y - f64::from(size.height) / 2.0;
+                let y = cursor.y - (f64::from(size.height) - pill_offset);
                 let _ =
                     window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
             }
             return;
         }
         *lock(&state.dragging) = false;
+        *lock(&state.bounds) = None;
         let Ok(Some(monitor)) = cursor_monitor(&window) else {
             return;
         };
-        let (edge, position) =
-            flow_bar_place::nearest_edge(work_area(&monitor), cursor.x, cursor.y);
+        let area = work_area(&monitor);
+        *lock(&state.area) = Some(area);
+        let (edge, position) = flow_bar_place::nearest_edge(area, cursor.x, cursor.y);
         let patch = serde_json::json!({"flowBar": {"edge": edge, "position": position}});
         if let Err(error) = state.settings.update(&patch) {
             log::warn!("could not save where the Flow Bar is: {error}");
@@ -285,14 +311,20 @@ fn track_hover<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, state:
 }
 
 fn follow_display<R: Runtime>(window: &WebviewWindow<R>, state: &FlowBarState) {
-    if lock(&state.size).is_none() {
+    let Some((width, height)) = *lock(&state.size) else {
+        return;
+    };
+    if *lock(&state.hovered) || width > RESTING_MAX_SIZE.0 || height > RESTING_MAX_SIZE.1 {
         return;
     }
     let Ok(Some(monitor)) = cursor_monitor(window) else {
         return;
     };
-    if *lock(&state.area) != Some(work_area(&monitor)) {
+    let next_area = work_area(&monitor);
+    if *lock(&state.area) != Some(next_area) {
         log::info!("Flow Bar moves to the display under the cursor");
+        *lock(&state.area) = None;
+        *lock(&state.bounds) = None;
         if let Err(error) = place(window, state) {
             log::warn!("could not move the Flow Bar: {error}");
         }

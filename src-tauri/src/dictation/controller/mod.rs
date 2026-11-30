@@ -743,11 +743,11 @@ impl Controller {
                 if let Some(microphone) = recording.microphone.as_mut() {
                     microphone.update(open, rms, self.ui.as_ref());
                 }
-                if let Some(val) = rms {
-                    if val > 0.003 || display_lvl > 0.04 {
-                        recording.speech_detected = true;
-                        recording.last_speech_at = Some(Instant::now());
-                    }
+                if let Some(val) = rms
+                    && (val > 0.003 || display_lvl > 0.04)
+                {
+                    recording.speech_detected = true;
+                    recording.last_speech_at = Some(Instant::now());
                 }
             }
             Err(AudioError::Disconnected) if recording.microphone.is_some() => {
@@ -774,13 +774,13 @@ impl Controller {
             }
         }
         // Silence detection and auto-stop for hands-free dictation:
-        // Automatically finish after ~1.8 seconds of silence once speech occurred,
+        // Automatically finish after ~1.0 seconds of silence once speech occurred,
         // or after 10 seconds of complete silence if no words were spoken.
         if self.gestures.mode() == Some(RecordingMode::Locked) {
             let should_finish = if recording.speech_detected {
                 recording
                     .last_speech_at
-                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(1800))
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(1000))
             } else {
                 recording.started.elapsed() >= Duration::from_secs(10)
             };

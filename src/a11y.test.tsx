@@ -82,6 +82,31 @@ function backend(settings: Settings = SETTINGS) {
     list_ollama_models: () => [],
     get_dictation_state: () => ({ phase: "idle" }),
     flow_bar_ready: () => null,
+    get_update_status: () => ({
+      currentVersion: "1.2.0",
+      configured: true,
+      status: "idle",
+      availableVersion: null,
+      releaseNotes: null,
+      releaseDate: null,
+      downloadedBytes: 0,
+      totalBytes: null,
+      upToDate: false,
+      error: null,
+    }),
+    check_for_updates: () => ({
+      currentVersion: "1.2.0",
+      configured: true,
+      status: "checking",
+      availableVersion: null,
+      releaseNotes: null,
+      releaseDate: null,
+      downloadedBytes: 0,
+      totalBytes: null,
+      upToDate: false,
+      error: null,
+    }),
+    fetch_github_releases: () => [],
   });
 }
 

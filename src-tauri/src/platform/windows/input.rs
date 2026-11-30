@@ -89,6 +89,13 @@ pub fn send_menu_mask() {
     }
 }
 
+/// Sends a single tagged key tap (down + up), ignored by Moustache's hooks.
+pub fn tap_key(vk: u16) {
+    if let Err(error) = send(&[key(vk, true), key(vk, false)]) {
+        log::debug!("tap_key({vk:#x}): {error}");
+    }
+}
+
 /// The virtual keys of each side of `modifiers`.
 fn modifier_keys(modifiers: Modifiers) -> Vec<u16> {
     [

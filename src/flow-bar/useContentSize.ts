@@ -42,13 +42,22 @@ export function useContentSize(ref: RefObject<HTMLElement | null>): void {
       return;
     }
     let frame = 0;
+    const scheduleReport = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        last.current = "";
+        report();
+      });
+    };
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(report);
     });
     observer.observe(element);
+    window.addEventListener("resize", scheduleReport);
     return () => {
       observer.disconnect();
+      window.removeEventListener("resize", scheduleReport);
       cancelAnimationFrame(frame);
     };
   }, [ref, report]);

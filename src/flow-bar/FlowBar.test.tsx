@@ -450,4 +450,35 @@ describe("FlowBar", () => {
     );
     expect(calls.some((call) => call.cmd === "flow_bar_control")).toBe(false);
   });
+
+  it("treats slight pointer movement within the drag threshold as a click", async () => {
+    const calls = backend();
+    render(<FlowBar />);
+    const bar = await screen.findByRole("button", { name: "Start dictation" });
+    fireEvent.pointerDown(bar, { button: 0, pointerId: 1, screenX: 100, screenY: 100 });
+    fireEvent.pointerMove(bar, { pointerId: 1, screenX: 105, screenY: 103 });
+    fireEvent.pointerUp(bar, { pointerId: 1, screenX: 105, screenY: 103 });
+    fireEvent.click(bar);
+    await waitFor(() =>
+      expect(calls).toContainEqual({ cmd: "flow_bar_control", args: { control: "start" } }),
+    );
+    expect(calls.some((call) => call.cmd === "flow_bar_drag")).toBe(false);
+  });
+
+  it("ignores spurious mouseLeave events while cursor remains inside the bar bounds", async () => {
+    backend();
+    const { container } = render(<FlowBar />);
+    await screen.findByRole("button", { name: "Start dictation" });
+    const bar = container.querySelector(".flow-bar") as HTMLElement;
+    bar.getBoundingClientRect = () =>
+      ({ left: 10, right: 110, top: 10, bottom: 50, width: 100, height: 40 }) as DOMRect;
+    fireEvent.mouseEnter(bar);
+    expect(await screen.findByRole("group", { name: "Dictation language" })).toBeInTheDocument();
+    fireEvent.mouseLeave(bar, { clientX: 50, clientY: 30 });
+    expect(screen.getByRole("group", { name: "Dictation language" })).toBeInTheDocument();
+    fireEvent.mouseLeave(bar, { clientX: 200, clientY: 30 });
+    await waitFor(() =>
+      expect(screen.queryByRole("group", { name: "Dictation language" })).not.toBeInTheDocument(),
+    );
+  });
 });

@@ -56,6 +56,7 @@ pub enum FlowBarAction {
     PasteLast,
     History,
     Settings,
+    Upgrade,
     /// Hide for 1 hour (BAR-04).
     Hide,
 }
@@ -78,6 +79,7 @@ pub fn flow_bar_action(
         FlowBarAction::PasteLast => controller.send(ControllerInput::Menu(Action::PasteLast)),
         FlowBarAction::History => navigate("history"),
         FlowBarAction::Settings => navigate("settings"),
+        FlowBarAction::Upgrade => navigate("upgrade"),
         FlowBarAction::Hide => {
             let until = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

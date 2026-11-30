@@ -13,7 +13,7 @@ interface PillProps {
 const send = (control: BarControl) => () => void flowBarControl(control).catch(() => undefined);
 
 /** Movement that turns a press on the resting bar into a drag, in pixels. */
-const DRAG_THRESHOLD = 4;
+const DRAG_THRESHOLD = 8;
 
 /** Dragging the resting bar moves it; on release it docks to the nearest edge (BAR-05). */
 function useDrag() {
@@ -25,7 +25,6 @@ function useDrag() {
       if (event.button !== 0) {
         return;
       }
-      event.currentTarget.setPointerCapture(event.pointerId);
       start.current = { x: event.screenX, y: event.screenY };
       moved.current = false;
     },
@@ -38,13 +37,28 @@ function useDrag() {
       if (!moved.current && distance < DRAG_THRESHOLD) {
         return;
       }
-      moved.current = true;
+      if (!moved.current) {
+        moved.current = true;
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Synthetic events in tests or detached pointers may not support capture.
+        }
+      }
       cancelAnimationFrame(frame.current);
       frame.current = requestAnimationFrame(() => void flowBarDrag(false).catch(() => undefined));
     },
     onPointerUp: () => {
       start.current = null;
       if (moved.current) {
+        cancelAnimationFrame(frame.current);
+        void flowBarDrag(true).catch(() => undefined);
+      }
+    },
+    onPointerCancel: () => {
+      start.current = null;
+      if (moved.current) {
+        moved.current = false;
         cancelAnimationFrame(frame.current);
         void flowBarDrag(true).catch(() => undefined);
       }
@@ -74,6 +88,7 @@ export function Pill({ state, levels, error, privacy }: PillProps) {
           onPointerDown={drag.onPointerDown}
           onPointerMove={drag.onPointerMove}
           onPointerUp={drag.onPointerUp}
+          onPointerCancel={drag.onPointerCancel}
           onClick={() => {
             if (!drag.wasDrag()) {
               send("start")();
@@ -81,9 +96,19 @@ export function Pill({ state, levels, error, privacy }: PillProps) {
           }}
         >
           {dot}
-          <svg className="pill-idle-mic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
-            <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
+          <svg
+            className="pill-idle-mic"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="6" y="2" width="4" height="7" rx="2" fill="currentColor" stroke="none" />
+            <path d="M4.25 7.5a3.75 3.75 0 0 0 7.5 0" />
+            <path d="M8 11.25v2.5M6 13.75h4" />
           </svg>
         </button>
       );

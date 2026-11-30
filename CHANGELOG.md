@@ -1,6 +1,24 @@
 # Changelog
 
-All notable changes to Shrimp. Versions follow [Semantic Versioning](https://semver.org).
+All notable changes to Moustache. Versions follow [Semantic Versioning](https://semver.org).
+
+## 1.2.0 (2026-11-30)
+
+- **Floating Mic (Flow Bar) Overhaul**:
+  - Removed GPU layer-rasterization blur and fractional hover scaling so the pill and microphone icon stay crisp at every DPI scale.
+  - Fixed screen edge placement and alignment: the pill now stays exactly where dropped along any edge without snapping away from corners, and only shifts monitors when idle and unhovered.
+  - Added DPI/resize re-measurement and stabilized hover & drag behavior.
+- **Automatic Language Selection**:
+  - Language selection now defaults to automatic spoken-language detection across Whisper and cloud STT engines (including seamless v1 → v2 settings upgrade), while still honoring regional spelling variants.
+- **Faster Speech Transcription**:
+  - Eliminated multi-pass temperature fallback retries (`temperature_inc = 0`), tightened Whisper encoder audio context (`MIN_AUDIO_CTX = 128`, `AUTO_MIN_AUDIO_CTX = 256`), reduced redundant VAD padding, reused cached `WhisperState` during language detection, and tightened hands-free silence auto-stop to 1.0 s.
+- **Logical Menu & Navigation Management**:
+  - Grouped the main sidebar cleanly (Home, Meetings, Insights | Dictionary, Snippets, Style, Transforms | Settings, Updates, Help) with full translations.
+  - Reordered Settings tabs logically (General, Speech engine, AI provider, Data and privacy, Vibe coding, System, Experimental).
+  - Organized the Flow Bar right-click menu with "Start dictation", separators, and Updates, and fixed tray "Copy last transcript" availability.
+- **Real Built-in Upgrade Manager & Signed GitHub Releases**:
+  - Replaced mock update checks with live `tauri-plugin-updater` signature-verified check/download/install progress plus real GitHub Releases browsing and direct installer fallback.
+  - Added unified multi-platform GitHub Actions release workflow generating signed artifacts and `latest.json`.
 
 ## 1.1.5 (2026-11-02)
 

@@ -69,12 +69,14 @@ export const core = {
   nav: {
     label: "Main",
     home: "Home",
+    meetings: "Meetings",
     insights: "Insights",
     dictionary: "Dictionary",
     snippets: "Snippets",
     style: "Style",
     transforms: "Transforms",
     settings: "Settings",
+    updates: "Updates",
     help: "Help",
   },
   settings: {
@@ -199,7 +201,8 @@ export const core = {
     reverifyTitle: "Grant Moustache's permissions again",
     reverifyBody:
       "macOS no longer lets Moustache use a permission it had, which often happens after an update. Grant it again to keep dictating.",
-    reverifyHint: "In System Settings, turn Moustache off and on again if it already looks allowed.",
+    reverifyHint:
+      "In System Settings, turn Moustache off and on again if it already looks allowed.",
     later: "Later",
   },
   errors: {

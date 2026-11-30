@@ -11,7 +11,11 @@ pub const BASE_URL: &str = "https://inference.hetzner.com/api/v1";
 
 fn auth_token(raw_key: &str) -> String {
     let trimmed = raw_key.trim().trim_matches('"').trim_matches('\'');
-    trimmed.strip_prefix("Bearer ").unwrap_or(trimmed).trim().to_owned()
+    trimmed
+        .strip_prefix("Bearer ")
+        .unwrap_or(trimmed)
+        .trim()
+        .to_owned()
 }
 
 pub struct Hetzner {
@@ -87,7 +91,8 @@ impl LlmProvider for Hetzner {
 
     async fn warm_up(&self) {
         let token = auth_token(&self.key);
-        let _ = self.client
+        let _ = self
+            .client
             .get(format!("{}/models", self.base_url))
             .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
             .header(reqwest::header::USER_AGENT, "Moustache/1.1.5")

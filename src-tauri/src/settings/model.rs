@@ -14,7 +14,7 @@ use crate::llm::{LlmProviderId, catalog};
 use crate::stt::{DEFAULT_WHISPER_MODEL, SttEngineId, find_whisper_model};
 use crate::t;
 
-pub const SETTINGS_VERSION: u32 = 1;
+pub const SETTINGS_VERSION: u32 = 2;
 const MAX_MODEL_LENGTH: usize = 120;
 
 /// Mirrors `Settings` in src/lib/ipc.ts.

@@ -30,19 +30,23 @@ export type PageId =
   | "appRules"
   | "upgrade";
 
-/** The sidebar's pages, top to bottom; Settings and Help sit at the bottom (APP-04). */
+/** The sidebar's pages, logically grouped top to bottom; Settings, Updates and Help sit at the bottom. */
 export const PAGES: PageId[] = [
   "home",
+  "meetings",
   "insights",
   "dictionary",
   "snippets",
   "style",
   "transforms",
   "settings",
+  "upgrade",
   "help",
 ];
 
-const BOTTOM: PageId[] = ["settings", "help"];
+const WORKSPACE_PAGES: PageId[] = ["home", "meetings", "insights"];
+const WRITING_PAGES: PageId[] = ["dictionary", "snippets", "style", "transforms"];
+const BOTTOM: PageId[] = ["settings", "upgrade", "help"];
 
 const ICONS: Record<PageId, LucideIcon> = {
   home: House,
@@ -94,13 +98,9 @@ export function Sidebar({ page, onSelect }: SidebarProps) {
           className="size-4 shrink-0 text-muted-foreground transition-colors group-aria-[current=page]:text-brand"
         />
         <span className="truncate">
-          {id === "meetings"
-            ? "Meetings"
-            : id === "appRules"
-              ? "App Rules"
-              : id === "upgrade"
-                ? "Updates"
-                : t(`nav.${id as "home"}`)}
+          {id === "appRules"
+            ? "App Rules"
+            : t(`nav.${id === "upgrade" ? "updates" : (id as "home")}`)}
         </span>
       </button>
     );
@@ -125,8 +125,12 @@ export function Sidebar({ page, onSelect }: SidebarProps) {
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-3"
         aria-label={t("nav.label")}
       >
-        {PAGES.filter((id) => !BOTTOM.includes(id)).map(item)}
-        <div className="sidebar-bottom mt-auto flex flex-col gap-0.5 pt-3">{BOTTOM.map(item)}</div>
+        <div className="flex flex-col gap-0.5">{WORKSPACE_PAGES.map(item)}</div>
+        <hr className="my-2 border-0 border-t border-sidebar-border/60" />
+        <div className="flex flex-col gap-0.5">{WRITING_PAGES.map(item)}</div>
+        <div className="sidebar-bottom mt-auto flex flex-col gap-0.5 border-t border-sidebar-border/60 pt-2.5">
+          {BOTTOM.map(item)}
+        </div>
       </nav>
     </aside>
   );

@@ -1,7 +1,7 @@
 export type UpdateChannel = "stable" | "beta" | "nightly";
 
 export type UpdateState =
-  "idle" | "checking" | "available" | "downloading" | "ready" | "upToDate" | "error";
+  "idle" | "checking" | "available" | "downloading" | "ready" | "restarting" | "upToDate" | "error";
 
 export interface ReleaseVersion {
   version: string;
@@ -12,4 +12,6 @@ export interface ReleaseVersion {
   changelog: string;
   isCurrent: boolean;
   downloadSize: string;
+  htmlUrl?: string;
+  installerUrl?: string;
 }

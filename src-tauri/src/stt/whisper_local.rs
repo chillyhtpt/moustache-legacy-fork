@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, Once};
 
 use async_trait::async_trait;
 use whisper_rs::{
-    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperVadContext,
-    WhisperVadContextParams, WhisperVadParams,
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+    WhisperVadContext, WhisperVadContextParams, WhisperVadParams,
 };
 
 use super::{SttEngine, SttEngineId, SttError, SttOptions, Transcript};
@@ -18,18 +18,21 @@ use crate::t;
 
 /// whisper.cpp skips input shorter than one second, so short clips are padded.
 const MIN_SAMPLES: usize = STT_SAMPLE_RATE as usize * 6 / 5;
-const MAX_THREADS: usize = 8;
+const MAX_THREADS: usize = 6;
 /// Audio kept before the first detected speech: soft, breathy starts
 /// (whispers, MIC-09) begin before Silero is sure.
-const VAD_LEAD_SAMPLES: usize = STT_SAMPLE_RATE as usize * 3 / 4;
+const VAD_LEAD_SAMPLES: usize = STT_SAMPLE_RATE as usize / 2;
 /// Silence kept after the last detected speech.
-const VAD_PADDING_SAMPLES: usize = STT_SAMPLE_RATE as usize / 4;
+const VAD_PADDING_SAMPLES: usize = STT_SAMPLE_RATE as usize / 5;
 /// Whisper's encoder covers 30 s as 1500 frames (50 per second).
 const FULL_AUDIO_CTX: usize = 1500;
 const AUDIO_CTX_PER_SECOND: usize = 50;
 /// Extra encoder frames beyond the audio for attention stability and fast throughput.
-const AUDIO_CTX_MARGIN: usize = 128;
-const MIN_AUDIO_CTX: usize = 256;
+const AUDIO_CTX_MARGIN: usize = 64;
+const MIN_AUDIO_CTX: usize = 128;
+/// Minimum encoder frames when auto-detecting language, avoiding the full 30s
+/// 1500-frame window on short utterances.
+const AUTO_MIN_AUDIO_CTX: usize = 256;
 /// Non-speech markers Whisper sometimes emits instead of words.
 const NON_SPEECH: [&str; 6] = [
     "[BLANK_AUDIO]",
@@ -42,6 +45,7 @@ const NON_SPEECH: [&str; 6] = [
 
 pub struct LocalWhisper {
     context: Arc<WhisperContext>,
+    state: Arc<Mutex<Option<WhisperState>>>,
     vad: Option<Arc<Mutex<WhisperVadContext>>>,
 }
 
@@ -61,28 +65,32 @@ impl LocalWhisper {
         let context = match WhisperContext::new_with_params(utf8(model)?, params) {
             Ok(context) => context,
             Err(err) => {
-                log::warn!("WhisperContext failed with initial params: {err}; retrying with flash_attn(false)");
+                log::warn!(
+                    "WhisperContext failed with initial params: {err}; retrying with flash_attn(false)"
+                );
                 let mut fallback_params = WhisperContextParameters::default();
                 fallback_params.flash_attn(false);
-                WhisperContext::new_with_params(utf8(model)?, fallback_params)
-                    .map_err(|err| SttError::Unavailable(t!("error.whisper.loadModel", details = err)))?
+                WhisperContext::new_with_params(utf8(model)?, fallback_params).map_err(|err| {
+                    SttError::Unavailable(t!("error.whisper.loadModel", details = err))
+                })?
             }
         };
-        let vad = vad_model
-            .and_then(|path| {
-                let p = utf8(path).ok()?;
-                let mut vad_params = WhisperVadContextParams::new();
-                vad_params.set_use_gpu(false);
-                match WhisperVadContext::new(p, vad_params) {
-                    Ok(ctx) => Some(ctx),
-                    Err(err) => {
-                        log::warn!("{}", t!("error.whisper.loadVad", details = err));
-                        None
-                    }
+        let initial_state = context.create_state().ok();
+        let vad = vad_model.and_then(|path| {
+            let p = utf8(path).ok()?;
+            let mut vad_params = WhisperVadContextParams::new();
+            vad_params.set_use_gpu(false);
+            match WhisperVadContext::new(p, vad_params) {
+                Ok(ctx) => Some(ctx),
+                Err(err) => {
+                    log::warn!("{}", t!("error.whisper.loadVad", details = err));
+                    None
                 }
-            });
+            }
+        });
         Ok(Self {
             context: Arc::new(context),
+            state: Arc::new(Mutex::new(initial_state)),
             vad: vad.map(|vad| Arc::new(Mutex::new(vad))),
         })
     }
@@ -101,6 +109,7 @@ impl SttEngine for LocalWhisper {
     ) -> Result<Transcript, SttError> {
         let samples = clip.samples().to_vec();
         let context = Arc::clone(&self.context);
+        let state_slot = Arc::clone(&self.state);
         let vad = self.vad.clone();
         let options = options.clone();
         tokio::task::spawn_blocking(move || {
@@ -108,7 +117,7 @@ impl SttEngine for LocalWhisper {
                 Some(vad) => speech_only(&vad, samples)?,
                 None => samples,
             };
-            run(&context, speech, &options)
+            run(&context, &state_slot, speech, &options)
         })
         .await
         .map_err(|err| SttError::Failed(t!("error.whisper.taskFailed", details = err)))?
@@ -117,20 +126,36 @@ impl SttEngine for LocalWhisper {
     async fn detect_language(&self, clip: &AudioClip) -> Option<(String, f32)> {
         let mut samples = clip.samples().to_vec();
         let context = Arc::clone(&self.context);
+        let state_slot = Arc::clone(&self.state);
         tokio::task::spawn_blocking(move || {
             if samples.len() < MIN_SAMPLES {
                 samples.resize(MIN_SAMPLES, 0.0);
             }
-            let mut state = context.create_state().ok()?;
-            let probabilities = language_probabilities(&mut state, &samples).ok()?;
-            probabilities
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .and_then(|(id, probability)| {
-                    let code = whisper_rs::get_lang_str(i32::try_from(id).ok()?)?;
-                    Some((code.to_owned(), *probability))
-                })
+            let cached = state_slot
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .take();
+            let mut state = match cached {
+                Some(state) => state,
+                None => context.create_state().ok()?,
+            };
+            let result = language_probabilities(&mut state, &samples)
+                .ok()
+                .and_then(|probs| {
+                    probs
+                        .iter()
+                        .enumerate()
+                        .max_by(|a, b| a.1.total_cmp(b.1))
+                        .and_then(|(id, probability)| {
+                            let code = whisper_rs::get_lang_str(i32::try_from(id).ok()?)?;
+                            Some((code.to_owned(), *probability))
+                        })
+                });
+            let mut slot = state_slot.lock().unwrap_or_else(|err| err.into_inner());
+            if slot.is_none() {
+                *slot = Some(state);
+            }
+            result
         })
         .await
         .ok()
@@ -207,19 +232,22 @@ fn speech_only(vad: &Mutex<WhisperVadContext>, samples: Vec<f32>) -> Result<Vec<
 
 /// Encoder context sized to the clip: a short dictation encodes far less
 /// than Whisper's fixed 30 s window, which is most of the latency. Language
-/// detection needs the full window (0), or it misreads the language.
+/// detection uses a wider floor so short clips still classify accurately
+/// without paying the full 30 s cost.
 fn audio_ctx(samples: usize, language_known: bool) -> usize {
     let frames = samples.div_ceil(STT_SAMPLE_RATE as usize / AUDIO_CTX_PER_SECOND);
-    let ctx = (frames + AUDIO_CTX_MARGIN).max(MIN_AUDIO_CTX);
-    if !language_known || ctx >= FULL_AUDIO_CTX {
-        0
+    let min_ctx = if language_known {
+        MIN_AUDIO_CTX
     } else {
-        ctx
-    }
+        AUTO_MIN_AUDIO_CTX
+    };
+    let ctx = (frames + AUDIO_CTX_MARGIN).max(min_ctx);
+    if ctx >= FULL_AUDIO_CTX { 0 } else { ctx }
 }
 
 fn run(
     context: &WhisperContext,
+    state_slot: &Mutex<Option<WhisperState>>,
     mut samples: Vec<f32>,
     options: &SttOptions,
 ) -> Result<Transcript, SttError> {
@@ -227,7 +255,14 @@ fn run(
         samples.resize(MIN_SAMPLES, 0.0);
     }
     let failed = |err: whisper_rs::WhisperError| SttError::Failed(err.to_string());
-    let mut state = context.create_state().map_err(failed)?;
+    let cached = state_slot
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .take();
+    let mut state = match cached {
+        Some(state) => state,
+        None => context.create_state().map_err(failed)?,
+    };
 
     let known: Vec<String> = options
         .languages
@@ -261,6 +296,10 @@ fn run(
     params.set_language(Some(language));
     params.set_n_threads(threads());
     params.set_audio_ctx(audio_ctx(samples.len(), language != "auto") as i32);
+    // Single-pass greedy decoding: skip whisper.cpp's temperature fallback retries (0.2..1.0)
+    // which otherwise re-decode noisy/short clips up to 5x slower.
+    params.set_temperature(0.0);
+    params.set_temperature_inc(0.0);
     params.set_no_context(true);
     params.set_no_timestamps(true);
     params.set_suppress_blank(true);
@@ -273,16 +312,31 @@ fn run(
         params.set_initial_prompt(&prompt);
     }
 
-    state.full(params, &samples).map_err(failed)?;
+    let result = state.full(params, &samples).map_err(failed);
+    if result.is_err() {
+        let mut slot = state_slot.lock().unwrap_or_else(|err| err.into_inner());
+        if slot.is_none() {
+            *slot = Some(state);
+        }
+        result?;
+        unreachable!();
+    }
     let raw: String = state
         .as_iter()
         .filter_map(|segment| segment.to_str_lossy().ok().map(|text| text.into_owned()))
         .collect();
+    let lang_id = state.full_lang_id_from_state();
+    {
+        let mut slot = state_slot.lock().unwrap_or_else(|err| err.into_inner());
+        if slot.is_none() {
+            *slot = Some(state);
+        }
+    }
     let text = clean(&raw);
     if text.is_empty() {
         return Err(SttError::NoSpeech);
     }
-    let language = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned);
+    let language = whisper_rs::get_lang_str(lang_id).map(str::to_owned);
     Ok(Transcript { text, language })
 }
 
@@ -321,17 +375,18 @@ mod tests {
 
     #[test]
     fn audio_ctx_covers_the_clip_plus_a_margin() {
-        assert_eq!(audio_ctx(16_000 * 2, true), MIN_AUDIO_CTX);
+        assert_eq!(audio_ctx(16_000, true), MIN_AUDIO_CTX);
+        assert_eq!(audio_ctx(16_000 * 2, true), 100 + AUDIO_CTX_MARGIN);
         assert_eq!(audio_ctx(16_000 * 12, true), 600 + AUDIO_CTX_MARGIN);
         assert_eq!(
-            audio_ctx(16_000 * 28, true),
+            audio_ctx(16_000 * 29, true),
             0,
             "long clips use the full window"
         );
         assert_eq!(
             audio_ctx(16_000 * 2, false),
-            0,
-            "detection needs the full window"
+            AUTO_MIN_AUDIO_CTX,
+            "auto-detect uses a bounded floor on short clips for fast throughput"
         );
     }
 

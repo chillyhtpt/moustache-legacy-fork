@@ -9,7 +9,8 @@ import { ModelSelect } from "./ModelSelect";
 import { OllamaFields } from "./OllamaFields";
 import { PrivacyModeNote } from "./PrivacyModeNote";
 
-type ProviderModelField = "anthropicModel" | "openaiModel" | "groqModel" | "hetznerModel" | "openrouterModel";
+type ProviderModelField =
+  "anthropicModel" | "openaiModel" | "groqModel" | "hetznerModel" | "openrouterModel";
 
 function modelField(id: LlmProviderId): ProviderModelField | null {
   switch (id) {

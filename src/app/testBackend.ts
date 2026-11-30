@@ -120,7 +120,12 @@ export const SETTINGS: Settings = {
     pressEnterCommand: false,
     pressEnterPromptSeen: false,
   },
-  shortcuts: { bindings: {} },
+  shortcuts: {
+    bindings: {},
+    holdThresholdMs: 250,
+    doubleTapWindowMs: 400,
+    stuckKeyTimeoutSecs: 10,
+  },
   notices: {
     commandModeOffCount: 0,
     commandModeOffDay: "",
@@ -311,7 +316,9 @@ export const AI_OPTIONS: AiOptions = {
     {
       id: "openrouter",
       label: "OpenRouter",
-      models: [{ id: "meta-llama/llama-3.3-70b-instruct:free", label: "Llama 3.3 70B (Free)", note: "" }],
+      models: [
+        { id: "meta-llama/llama-3.3-70b-instruct:free", label: "Llama 3.3 70B (Free)", note: "" },
+      ],
       defaultModel: "meta-llama/llama-3.3-70b-instruct:free",
       key: "openrouter",
     },

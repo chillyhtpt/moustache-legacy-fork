@@ -11,7 +11,11 @@ pub const BASE_URL: &str = "https://openrouter.ai/api/v1";
 
 fn auth_token(raw_key: &str) -> String {
     let trimmed = raw_key.trim().trim_matches('"').trim_matches('\'');
-    trimmed.strip_prefix("Bearer ").unwrap_or(trimmed).trim().to_owned()
+    trimmed
+        .strip_prefix("Bearer ")
+        .unwrap_or(trimmed)
+        .trim()
+        .to_owned()
 }
 
 pub struct OpenRouter {

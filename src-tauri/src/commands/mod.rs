@@ -16,6 +16,7 @@ pub mod permissions;
 pub mod settings;
 pub mod shortcuts;
 pub mod system;
+pub mod updates;
 
 use serde::Serialize;
 
@@ -100,6 +101,12 @@ pub const NAMES: &[&str] = &[
     "reset_app",
     "move_to_applications",
     "quit_app",
+    "get_update_status",
+    "check_for_updates",
+    "download_update",
+    "install_update",
+    "fetch_github_releases",
+    "open_release_url",
     #[cfg(debug_assertions)]
     "dev_get_audio_source",
     #[cfg(debug_assertions)]

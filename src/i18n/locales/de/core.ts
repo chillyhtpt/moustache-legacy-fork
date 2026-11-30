@@ -71,12 +71,14 @@ export const core: CoreCatalog = {
   nav: {
     label: "Hauptnavigation",
     home: "Start",
+    meetings: "Meetings",
     insights: "Statistiken",
     dictionary: "Wörterbuch",
     snippets: "Textbausteine",
     style: "Stil",
     transforms: "Transformationen",
     settings: "Einstellungen",
+    updates: "Updates",
     help: "Hilfe",
   },
   settings: {
@@ -99,7 +101,8 @@ export const core: CoreCatalog = {
   system: {
     title: "System",
     launchAtLogin: "Beim Anmelden öffnen",
-    launchAtLoginBody: "Moustache startet beim Anmelden im Hintergrund und wartet in der Menüleiste.",
+    launchAtLoginBody:
+      "Moustache startet beim Anmelden im Hintergrund und wartet in der Menüleiste.",
     showInDock: "App im Dock anzeigen",
     showInDockBody:
       "Ist dies aus, erscheint Moustache in der Menüleiste und nur im Dock, solange sein Fenster offen ist.",
@@ -231,7 +234,8 @@ export const core: CoreCatalog = {
     crashDetails: "Details",
     continue: "Weiter",
     moveTitle: "Moustache in den Ordner „Programme“ verschieben",
-    moveBody: "Moustache muss im Ordner „Programme“ liegen, um zu laufen und sich zu aktualisieren.",
+    moveBody:
+      "Moustache muss im Ordner „Programme“ liegen, um zu laufen und sich zu aktualisieren.",
     moveToApplications: "In „Programme“ verschieben",
     quit: "Beenden",
   },

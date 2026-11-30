@@ -116,10 +116,12 @@ export const controls = {
   },
   flowBarMenu: {
     label: "Flow Bar menu",
+    start: "Start dictation",
     microphone: "Microphone ›",
     pasteLast: "Paste last transcript",
     history: "Transcript history",
     settings: "Settings",
+    updates: "Updates",
     hide: "Hide for 1 hour",
   },
   answer: {

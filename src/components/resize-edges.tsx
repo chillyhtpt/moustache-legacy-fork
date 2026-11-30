@@ -8,28 +8,28 @@ type ResizeDirection = Parameters<Window["startResizeDragging"]>[0];
 const ONLY_FRAMELESS = "[html[data-material=mica]_&]:hidden";
 
 const EDGES: { direction: ResizeDirection; className: string }[] = [
-  { direction: "North", className: "inset-x-2.5 top-0 h-[5px] cursor-ns-resize" },
+  { direction: "North", className: "inset-x-2 top-0 h-[3px] cursor-ns-resize" },
   {
     direction: "South",
-    className: cn("inset-x-2.5 bottom-0 h-[5px] cursor-ns-resize", ONLY_FRAMELESS),
+    className: cn("inset-x-2 bottom-0 h-[5px] cursor-ns-resize", ONLY_FRAMELESS),
   },
   {
     direction: "West",
-    className: cn("inset-y-2.5 left-0 w-[5px] cursor-ew-resize", ONLY_FRAMELESS),
+    className: cn("inset-y-2 left-0 w-[5px] cursor-ew-resize", ONLY_FRAMELESS),
   },
   {
     direction: "East",
-    className: cn("inset-y-2.5 right-0 w-[5px] cursor-ew-resize", ONLY_FRAMELESS),
+    className: cn("inset-y-2 right-0 w-[5px] cursor-ew-resize", ONLY_FRAMELESS),
   },
-  { direction: "NorthWest", className: "top-0 left-0 size-2.5 cursor-nwse-resize" },
-  { direction: "NorthEast", className: "top-0 right-0 size-2.5 cursor-nesw-resize" },
+  { direction: "NorthWest", className: "top-0 left-0 size-2 cursor-nwse-resize" },
+  { direction: "NorthEast", className: "top-0 right-0 size-1.5 cursor-nesw-resize" },
   {
     direction: "SouthWest",
-    className: cn("bottom-0 left-0 size-2.5 cursor-nesw-resize", ONLY_FRAMELESS),
+    className: cn("bottom-0 left-0 size-2 cursor-nesw-resize", ONLY_FRAMELESS),
   },
   {
     direction: "SouthEast",
-    className: cn("right-0 bottom-0 size-2.5 cursor-nwse-resize", ONLY_FRAMELESS),
+    className: cn("right-0 bottom-0 size-2 cursor-nwse-resize", ONLY_FRAMELESS),
   },
 ];
 

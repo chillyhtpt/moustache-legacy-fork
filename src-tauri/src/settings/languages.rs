@@ -5,16 +5,27 @@ use serde::{Deserialize, Serialize};
 use crate::lang::catalog;
 use crate::t;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LanguageSettings {
     /// Transcribe whatever language is spoken.
     pub auto_detect: bool,
     /// The languages the user speaks: Whisper codes and variants ("en-GB").
-    /// Empty until first launch fills in the Mac's language.
+    /// Used as the active filter when `auto_detect` is off, and for spelling
+    /// variants (e.g. UK vs US English) when `auto_detect` is on.
     pub selected: Vec<String>,
     /// One of `selected`, chosen from the Flow Bar; None detects among them (LANG-05).
     pub active: Option<String>,
+}
+
+impl Default for LanguageSettings {
+    fn default() -> Self {
+        Self {
+            auto_detect: true,
+            selected: Vec::new(),
+            active: None,
+        }
+    }
 }
 
 impl LanguageSettings {
@@ -58,6 +69,13 @@ mod tests {
             selected: selected.iter().map(|id| (*id).to_owned()).collect(),
             active: None,
         }
+    }
+
+    #[test]
+    fn defaults_to_automatic_language_detection() {
+        let defaults = LanguageSettings::default();
+        assert!(defaults.auto_detect);
+        defaults.validate_choice().unwrap();
     }
 
     #[test]

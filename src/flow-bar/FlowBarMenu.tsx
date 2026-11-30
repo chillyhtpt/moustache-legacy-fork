@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   flowBarAction,
+  flowBarControl,
   getMicrophones,
   selectMicrophone,
   type FlowBarAction,
@@ -32,6 +33,10 @@ export function FlowBarMenu({ onClose }: FlowBarMenuProps) {
     void flowBarAction(action).catch(() => undefined);
     onClose();
   };
+  const start = () => {
+    void flowBarControl("start").catch(() => undefined);
+    onClose();
+  };
   const choose = (id: string | null) => {
     void selectMicrophone(id).catch(() => undefined);
     onClose();
@@ -40,6 +45,9 @@ export function FlowBarMenu({ onClose }: FlowBarMenuProps) {
 
   return (
     <div className="bar-menu" role="menu" aria-label={t("flowBarMenu.label")}>
+      <button type="button" role="menuitem" onClick={start}>
+        {t("flowBarMenu.start")}
+      </button>
       <button
         type="button"
         role="menuitem"
@@ -72,14 +80,19 @@ export function FlowBarMenu({ onClose }: FlowBarMenuProps) {
           ))}
         </div>
       )}
+      <hr className="bar-menu-separator" />
       <button type="button" role="menuitem" onClick={() => run("pasteLast")}>
         {t("flowBarMenu.pasteLast")}
       </button>
       <button type="button" role="menuitem" onClick={() => run("history")}>
         {t("flowBarMenu.history")}
       </button>
+      <hr className="bar-menu-separator" />
       <button type="button" role="menuitem" onClick={() => run("settings")}>
         {t("flowBarMenu.settings")}
+      </button>
+      <button type="button" role="menuitem" onClick={() => run("upgrade")}>
+        {t("flowBarMenu.updates")}
       </button>
       <button type="button" role="menuitem" onClick={() => run("hide")}>
         {t("flowBarMenu.hide")}

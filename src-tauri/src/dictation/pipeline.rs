@@ -67,9 +67,15 @@ impl Pipeline {
     ) -> Processed {
         let settings = self.settings.get().effective();
         let language_check = (!settings.languages.auto_detect).then(|| clip.clone());
-        let mut record = self.record(&clip, context.app().cloned());
+        let trimmed = level::trim_silence(&clip);
+        let speech_ms = trimmed
+            .as_ref()
+            .map_or(0, |speech| speech.duration().as_millis() as i64);
+        let mut record = self.record_with_speech(&clip, speech_ms, context.app().cloned());
         let started = Instant::now();
-        let transcribed = self.transcribe_clip(clip, &context.ready()).await;
+        let transcribed = self
+            .transcribe_trimmed(clip, trimmed, &context.ready())
+            .await;
         record.stt_ms = Some(started.elapsed().as_millis() as i64);
         let (raw, language, mut notices) = match transcribed {
             Ok(transcribed) => transcribed,
@@ -97,11 +103,12 @@ impl Pipeline {
             .then_some(settings.ai.provider);
         record.dictionary_fixes = edited.dictionary_fixes as i64;
         if settings.dictionary.auto_learn && edited.formatted {
-            let ai_words: Vec<String> = respellings(&record.raw, &record.text, &(0..record.raw.len()))
-                .into_iter()
-                .filter(|(old, new)| learnable(old, new))
-                .map(|(_, new)| new)
-                .collect();
+            let ai_words: Vec<String> =
+                respellings(&record.raw, &record.text, &(0..record.raw.len()))
+                    .into_iter()
+                    .filter(|(old, new)| learnable(old, new))
+                    .map(|(_, new)| new)
+                    .collect();
             if !ai_words.is_empty() {
                 let learned = self.editor.learn(ai_words).await;
                 if !learned.is_empty() {
@@ -226,13 +233,23 @@ impl Pipeline {
 
     /// What History will store for `clip`, before it is transcribed.
     fn record(&self, clip: &AudioClip, app: Option<AppIdentity>) -> Dictation {
-        let speech = level::trim_silence(clip).map_or(Duration::ZERO, |speech| speech.duration());
+        let speech_ms =
+            level::trim_silence(clip).map_or(0, |speech| speech.duration().as_millis() as i64);
+        self.record_with_speech(clip, speech_ms, app)
+    }
+
+    fn record_with_speech(
+        &self,
+        clip: &AudioClip,
+        speech_ms: i64,
+        app: Option<AppIdentity>,
+    ) -> Dictation {
         Dictation {
             created_at: now_ms(),
             app,
             stt_engine: Some(self.engine.id()),
             audio_ms: clip.duration().as_millis() as i64,
-            speech_ms: speech.as_millis() as i64,
+            speech_ms,
             clip: Some(clip.clone()),
             ..Dictation::default()
         }
@@ -350,6 +367,20 @@ impl Pipeline {
         clip: AudioClip,
         context: &DictationContext,
     ) -> Result<(String, Option<String>, Vec<Notice>), Outcome> {
+        let trimmed = level::trim_silence(&clip);
+        self.transcribe_trimmed(clip, trimmed, context).await
+    }
+
+    async fn transcribe_trimmed(
+        &self,
+        clip: AudioClip,
+        trimmed: Option<AudioClip>,
+        context: &DictationContext,
+    ) -> Result<(String, Option<String>, Vec<Notice>), Outcome> {
+        let Some(speech) = trimmed else {
+            return Err(Outcome::NoSpeech);
+        };
+        let speech = level::normalize(&speech);
         let languages = self.settings.get().languages;
         let options = SttOptions {
             languages: lang::stt_languages(&languages),
@@ -357,17 +388,22 @@ impl Pipeline {
             hints: lang::whisper_hints(&languages),
         };
         let mut notices = Vec::new();
-        let transcript = match transcribe(self.engine.as_ref(), &clip, &options).await {
-            Err(SttError::NoSpeech) => Err(SttError::NoSpeech),
-            Err(error) => match self.fall_back(&clip, &options, &error).await {
-                Some(Ok(transcript)) => {
-                    notices.push(Notice::warning(fell_back(&error)));
-                    Ok(transcript)
-                }
-                Some(Err(_)) | None => Err(error),
-            },
-            ok => ok,
-        };
+        let transcript =
+            match transcribe_speech(self.engine.as_ref(), &speech, clip.duration(), &options).await
+            {
+                Err(SttError::NoSpeech) => Err(SttError::NoSpeech),
+                Err(error) => match self
+                    .fall_back_speech(&speech, clip.duration(), &options, &error)
+                    .await
+                {
+                    Some(Ok(transcript)) => {
+                        notices.push(Notice::warning(fell_back(&error)));
+                        Ok(transcript)
+                    }
+                    Some(Err(_)) | None => Err(error),
+                },
+                ok => ok,
+            };
         match transcript {
             Ok(transcript) => Ok((transcript.text, transcript.language, notices)),
             Err(SttError::NoSpeech) => Err(Outcome::NoSpeech),
@@ -429,9 +465,10 @@ impl Pipeline {
     }
 
     /// Transcribes with local Whisper when the chosen cloud engine failed.
-    async fn fall_back(
+    async fn fall_back_speech(
         &self,
-        clip: &AudioClip,
+        speech: &AudioClip,
+        raw_duration: Duration,
         options: &SttOptions,
         error: &SttError,
     ) -> Option<Result<Transcript, SttError>> {
@@ -443,7 +480,7 @@ impl Pipeline {
             "{} transcription failed ({error}); trying Whisper",
             self.engine.id().label()
         );
-        Some(transcribe(fallback.as_ref(), clip, options).await)
+        Some(transcribe_speech(fallback.as_ref(), speech, raw_duration, options).await)
     }
 
     pub async fn insert(
@@ -493,13 +530,22 @@ pub async fn transcribe(
 ) -> Result<Transcript, SttError> {
     let speech = level::trim_silence(clip).ok_or(SttError::NoSpeech)?;
     let speech = level::normalize(&speech);
+    transcribe_speech(engine, &speech, clip.duration(), options).await
+}
+
+async fn transcribe_speech(
+    engine: &dyn SttEngine,
+    speech: &AudioClip,
+    raw_duration: Duration,
+    options: &SttOptions,
+) -> Result<Transcript, SttError> {
     let started = Instant::now();
-    let transcript = engine.transcribe(&speech, options).await?;
+    let transcript = engine.transcribe(speech, options).await?;
     log::info!(
         "{} transcribed {:.2} s of speech (from {:.2} s) in {} ms, language {:?}",
         engine.id().label(),
         speech.duration().as_secs_f32(),
-        clip.duration().as_secs_f32(),
+        raw_duration.as_secs_f32(),
         started.elapsed().as_millis(),
         transcript.language
     );

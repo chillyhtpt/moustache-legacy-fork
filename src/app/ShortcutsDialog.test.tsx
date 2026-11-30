@@ -3,11 +3,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it } from "vitest";
 import { EVENTS, type RecordingStatus, type ShortcutList } from "../lib/ipc";
 import { ShortcutsDialog } from "./ShortcutsDialog";
-import { mockBackend, SHORTCUTS } from "./testBackend";
+import { mockBackend, SETTINGS, SHORTCUTS } from "./testBackend";
 
 function backend(list: ShortcutList = SHORTCUTS) {
   return mockBackend({
     get_shortcuts: () => list,
+    get_settings: () => SETTINGS,
+    update_settings: () => SETTINGS,
     record_shortcut: () => null,
     cancel_shortcut_recording: () => null,
     remove_shortcut: () => null,
@@ -157,5 +159,46 @@ describe("ShortcutsDialog", () => {
     expect(
       within(dialog).getByText(/Secure Keyboard Entry is on \(macOS names 1Password\)/),
     ).toBeVisible();
+  });
+
+  it("loads and persists shortcut timing settings", async () => {
+    const customSettings = {
+      ...SETTINGS,
+      shortcuts: {
+        ...SETTINGS.shortcuts,
+        holdThresholdMs: 325,
+        doubleTapWindowMs: 440,
+        stuckKeyTimeoutSecs: 20,
+      },
+    };
+    const { argsOf } = mockBackend({
+      get_shortcuts: () => SHORTCUTS,
+      get_settings: () => customSettings,
+      update_settings: () => customSettings,
+    });
+    const { dialog } = await open();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Key Timing & Conflict Engine/ }));
+
+    const holdSlider = await within(dialog).findByRole("slider", {
+      name: "Push-to-Talk Hold Duration",
+    });
+    expect(holdSlider).toHaveValue("325");
+    expect(
+      within(dialog).getByRole("slider", { name: "Hands-Free Double-Tap Window" }),
+    ).toHaveValue("440");
+    expect(within(dialog).getByRole("combobox", { name: "Stuck-Key Safety Timeout" })).toHaveValue(
+      "20",
+    );
+
+    fireEvent.change(holdSlider, { target: { value: "275" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Stuck-Key Safety Timeout" }), {
+      target: { value: "5" },
+    });
+    await waitFor(() =>
+      expect(argsOf("update_settings")).toEqual([
+        { patch: { shortcuts: { holdThresholdMs: 275 } } },
+        { patch: { shortcuts: { stuckKeyTimeoutSecs: 5 } } },
+      ]),
+    );
   });
 });

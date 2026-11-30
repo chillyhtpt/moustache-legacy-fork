@@ -35,15 +35,15 @@ import { SystemSection } from "./SystemSection";
 import { useSettings } from "./useSettings";
 import { VibeCodingSection } from "./VibeCodingSection";
 
-/** Settings' pages, in order (APP-05). */
+/** Settings' pages, ordered logically from core setup to advanced/experimental. */
 export const SETTINGS_SECTIONS = [
   "general",
-  "system",
-  "privacy",
   "speech",
   "ai",
-  "experimental",
+  "privacy",
   "vibeCoding",
+  "system",
+  "experimental",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 

@@ -11,6 +11,7 @@ use handy_keys::Modifiers;
 use super::Controller;
 use crate::context::DictationContext;
 use crate::dictation::bindings::{self, Moment};
+use crate::dictation::gestures::GestureTiming;
 use crate::dictation::outcomes;
 use crate::dictation::state::Delivered;
 use crate::edit::spoken::PRESS_ENTER;
@@ -103,11 +104,19 @@ impl Controller {
     /// press reaches the app. The user's own shortcuts come from the settings.
     /// A held dictation's shortcut is never released as stuck (CORE-14).
     pub(super) fn refresh_bindings(&mut self) {
+        let settings = self.settings.get();
+        self.gestures.set_timing(GestureTiming {
+            hold_threshold: Duration::from_millis(settings.shortcuts.hold_threshold_ms),
+            double_tap_window: Duration::from_millis(settings.shortcuts.double_tap_window_ms),
+        });
+        self.hotkeys.set_stuck_timeout(Duration::from_secs(
+            settings.shortcuts.stuck_key_timeout_secs,
+        ));
         let moment = Moment {
             cancelable: self.recording.is_some() || self.cancel_held,
             command: self.gestures.is_command(),
         };
-        let bindings = bindings::active(&self.bindings, &self.settings.get(), moment);
+        let bindings = bindings::active(&self.bindings, &settings, moment);
         self.hotkeys.set_bindings(&bindings);
         let protected: &[Action] = if self.recording.is_some() {
             &[Action::PushToTalk, Action::CommandMode]

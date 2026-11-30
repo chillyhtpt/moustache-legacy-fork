@@ -1,9 +1,11 @@
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUpCircle,
   CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
   History,
   RefreshCw,
   RotateCcw,
@@ -11,9 +13,24 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import {
+  checkForUpdates,
+  downloadUpdate,
+  errorMessage,
+  EVENTS,
+  fetchGithubReleases,
+  getAppInfo,
+  getUpdateStatus,
+  installUpdate,
+  openReleaseUrl,
+  type GithubRelease,
+  type UpdateStatusSnapshot,
+} from "@/lib/ipc";
+import { IS_WINDOWS } from "@/lib/platform";
+import { useTauriEvent } from "@/lib/useTauriEvent";
 import { cn } from "@/lib/utils";
 import { RELEASES_CATALOG } from "./releaseCatalog";
 import type { ReleaseVersion, UpdateChannel, UpdateState } from "./types";
@@ -24,72 +41,213 @@ interface UpgradeManagerPageProps {
   autoCheckOnMount?: boolean;
 }
 
+function compareSemver(a: string, b: string): number {
+  const pa = a
+    .replace(/^v/, "")
+    .split(".")
+    .map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b
+    .replace(/^v/, "")
+    .split(".")
+    .map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return da - db;
+  }
+  return 0;
+}
+
+function formatMb(bytes: number): string {
+  if (!bytes || bytes <= 0) return "—";
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+function pickInstallerUrl(rel: GithubRelease): { url?: string; size?: number } {
+  const assets = rel.assets;
+  const isMac = !IS_WINDOWS && navigator.platform.toLowerCase().includes("mac");
+  const isLinux = !IS_WINDOWS && !isMac;
+  const preferred = assets.find((asset) => {
+    const lower = asset.name.toLowerCase();
+    if (IS_WINDOWS) return lower.endsWith(".exe");
+    if (isMac) return lower.endsWith(".dmg");
+    if (isLinux) return lower.endsWith(".appimage") || lower.endsWith(".deb");
+    return false;
+  });
+  return preferred ? { url: preferred.downloadUrl, size: preferred.size } : { url: rel.htmlUrl };
+}
+
+function toReleaseVersion(rel: GithubRelease, currentVersion: string): ReleaseVersion {
+  const picked = pickInstallerUrl(rel);
+  const lines = rel.body
+    .split("\n")
+    .map((line) => line.replace(/^[-*]\s+/, "").trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"))
+    .slice(0, 5);
+  return {
+    version: rel.version,
+    releaseDate: rel.publishedAt || "—",
+    channel: rel.prerelease ? "beta" : "stable",
+    title: rel.name,
+    highlights: lines.length > 0 ? lines : [rel.name],
+    changelog: rel.body || rel.name,
+    isCurrent: compareSemver(rel.version, currentVersion) === 0,
+    downloadSize: picked.size ? formatMb(picked.size) : "GitHub Release",
+    htmlUrl: rel.htmlUrl,
+    ...(picked.url ? { installerUrl: picked.url } : {}),
+  };
+}
+
+function deriveUiState(snapshot: UpdateStatusSnapshot | null): UpdateState {
+  if (!snapshot) return "idle";
+  switch (snapshot.status) {
+    case "checking":
+      return "checking";
+    case "available":
+      return "available";
+    case "downloading":
+      return "downloading";
+    case "ready":
+      return "ready";
+    case "restarting":
+      return "restarting";
+    case "unconfigured":
+    case "idle":
+      if (snapshot.error) return "error";
+      if (snapshot.upToDate) return "upToDate";
+      return "idle";
+  }
+}
+
 export function UpgradeManagerPage({
   onBack,
   onClose,
   autoCheckOnMount = false,
 }: UpgradeManagerPageProps = {}) {
   const [channel, setChannel] = useState<UpdateChannel>("stable");
-  const [updateState, setUpdateState] = useState<UpdateState>("idle");
-  const [downloadProgress, setDownloadProgress] = useState(0);
-  const [selectedVersion, setSelectedVersion] = useState<ReleaseVersion>(
-    () => RELEASES_CATALOG[0]!,
+  const [snapshot, setSnapshot] = useState<UpdateStatusSnapshot | null>(null);
+  const [installedVersion, setInstalledVersion] = useState<string>(
+    () => RELEASES_CATALOG[0]?.version ?? "1.2.0",
   );
+  const [githubReleases, setGithubReleases] = useState<GithubRelease[] | null>(null);
+  const [manualChecking, setManualChecking] = useState(false);
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [autoCheck, setAutoCheck] = useState(true);
-  const [autoDownload, setAutoDownload] = useState(true);
+  const [autoDownload, setAutoDownload] = useState(false);
   const [frequency, setFrequency] = useState("6h");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const autoCheckedRef = useRef(false);
 
-  const currentVersion: ReleaseVersion =
-    RELEASES_CATALOG.find((r) => r.isCurrent) ?? RELEASES_CATALOG[1] ?? RELEASES_CATALOG[0]!;
-  const latestVersion: ReleaseVersion = RELEASES_CATALOG[0]!;
+  const currentVersion = snapshot?.currentVersion ?? installedVersion;
+
+  const releases = useMemo<ReleaseVersion[]>(() => {
+    const base: ReleaseVersion[] =
+      githubReleases && githubReleases.length > 0
+        ? githubReleases.map((rel) => toReleaseVersion(rel, currentVersion))
+        : RELEASES_CATALOG.map((rel) => ({
+            ...rel,
+            isCurrent: compareSemver(rel.version, currentVersion) === 0,
+          }));
+    const filtered = channel === "stable" ? base.filter((r) => r.channel === "stable") : base;
+    return filtered.length > 0 ? filtered : base;
+  }, [githubReleases, currentVersion, channel]);
+
+  const selectedVersion =
+    releases.find((r) => r.version === selectedVersionId) ?? releases[0] ?? RELEASES_CATALOG[0]!;
+  const latestRelease = releases[0];
+  const githubNewer =
+    latestRelease !== undefined && compareSemver(latestRelease.version, currentVersion) > 0
+      ? latestRelease
+      : null;
+
+  const loadReleases = useCallback(async () => {
+    try {
+      const list = await fetchGithubReleases();
+      setGithubReleases(list);
+    } catch {
+      // Offline or rate-limited: fallback catalog remains visible.
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    getAppInfo()
+      .then((info) => {
+        if (!cancelled) setInstalledVersion(info.version);
+      })
+      .catch(() => undefined);
+    getUpdateStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setSnapshot(status);
+          if (
+            autoCheckOnMount &&
+            !autoCheckedRef.current &&
+            status.configured &&
+            status.status === "idle"
+          ) {
+            autoCheckedRef.current = true;
+            void checkForUpdates(false)
+              .then((next) => {
+                if (!cancelled) setSnapshot(next);
+              })
+              .catch(() => undefined);
+          }
+        }
+      })
+      .catch(() => undefined);
+    fetchGithubReleases()
+      .then((list) => {
+        if (!cancelled) setGithubReleases(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [autoCheckOnMount]);
+
+  useTauriEvent<UpdateStatusSnapshot>(EVENTS.updateStatus, (next) => {
+    setSnapshot(next);
+    setManualChecking(false);
+  });
+
+  const updateState: UpdateState = manualChecking ? "checking" : deriveUiState(snapshot);
+  const downloadProgress =
+    snapshot && snapshot.totalBytes && snapshot.totalBytes > 0
+      ? Math.min(100, Math.round((snapshot.downloadedBytes / snapshot.totalBytes) * 100))
+      : snapshot?.status === "ready"
+        ? 100
+        : 0;
 
   const handleCheckUpdates = () => {
-    setUpdateState("checking");
-    setTimeout(() => {
-      if (
-        channel === "nightly" ||
-        channel === "beta" ||
-        latestVersion.version !== currentVersion.version
-      ) {
-        setUpdateState("available");
-      } else {
-        setUpdateState("upToDate");
-      }
-    }, 1500);
+    setActionError(null);
+    setManualChecking(true);
+    void Promise.allSettled([
+      checkForUpdates(autoDownload).then((next) => setSnapshot(next)),
+      loadReleases(),
+    ]).finally(() => setManualChecking(false));
   };
 
   const handleDownloadUpdate = () => {
-    setUpdateState("downloading");
-    setDownloadProgress(10);
-    const interval = setInterval(() => {
-      setDownloadProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          setUpdateState("ready");
-          return 100;
-        }
-        return prev + 18;
-      });
-    }, 300);
+    setActionError(null);
+    void downloadUpdate()
+      .then(setSnapshot)
+      .catch((err: unknown) => setActionError(errorMessage(err)));
   };
 
   const handleRestartToUpdate = () => {
-    window.location.reload();
+    setActionError(null);
+    void installUpdate()
+      .then(setSnapshot)
+      .catch((err: unknown) => setActionError(errorMessage(err)));
   };
 
-  // Automatically check on mount if enabled
-  useEffect(() => {
-    if (autoCheckOnMount) {
-      handleCheckUpdates();
-    }
-  }, [autoCheckOnMount]);
+  const handleOpenExternal = (url: string) => {
+    void openReleaseUrl(url).catch((err: unknown) => setActionError(errorMessage(err)));
+  };
 
-  // Automatically download if update is available and autoDownload is active
-  useEffect(() => {
-    if (updateState === "available" && autoDownload) {
-      handleDownloadUpdate();
-    }
-  }, [updateState, autoDownload]);
+  const availableVersion = snapshot?.availableVersion ?? githubNewer?.version;
+  const effectiveError = actionError ?? snapshot?.error ?? null;
 
   return (
     <div className="flex h-full flex-col p-6 overflow-y-auto">
@@ -114,8 +272,8 @@ export function UpgradeManagerPage({
               Upgrade Manager
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Manage release channels, verify signatures, inspect detailed release notes, and install
-              updates.
+              Check for signed GitHub updates, review release notes, and install new versions
+              in-app.
             </p>
           </div>
         </div>
@@ -126,15 +284,11 @@ export function UpgradeManagerPage({
           <select
             id="update-channel"
             value={channel}
-            onChange={(e) => {
-              setChannel(e.target.value as UpdateChannel);
-              setUpdateState("idle");
-            }}
+            onChange={(e) => setChannel(e.target.value as UpdateChannel)}
             className="rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground font-medium"
           >
             <option value="stable">Stable (Official)</option>
-            <option value="beta">Beta (Preview)</option>
-            <option value="nightly">Nightly (Dev)</option>
+            <option value="beta">Beta (Pre-releases)</option>
           </select>
           {onClose && (
             <Button
@@ -159,9 +313,7 @@ export function UpgradeManagerPage({
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h2 className="text-lg font-bold text-foreground">
-                  Moustache v{currentVersion.version}
-                </h2>
+                <h2 className="text-lg font-bold text-foreground">Moustache v{currentVersion}</h2>
                 <span className="rounded-full bg-brand/15 text-brand px-2.5 py-0.5 text-xs font-semibold">
                   Installed
                 </span>
@@ -169,13 +321,13 @@ export function UpgradeManagerPage({
               </div>
               <p className="text-xs text-muted-foreground mt-1 flex items-center gap-2">
                 <ShieldCheck className="size-3.5 text-emerald-500" />
-                Signed with release updater key • SHA-256 integrity verified
+                Signed GitHub release updater • Minisign signature verified
               </p>
             </div>
           </div>
 
-          <div>
-            {updateState === "idle" && (
+          <div className="flex flex-wrap items-center gap-2">
+            {(updateState === "idle" || updateState === "error") && (
               <Button
                 onClick={handleCheckUpdates}
                 className="gap-2 bg-brand text-brand-foreground hover:bg-brand/90 cursor-pointer"
@@ -192,7 +344,7 @@ export function UpgradeManagerPage({
               </Button>
             )}
 
-            {updateState === "upToDate" && (
+            {updateState === "upToDate" && !githubNewer && (
               <div className="flex items-center gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-500">
                   <CheckCircle2 className="size-4" />
@@ -202,29 +354,44 @@ export function UpgradeManagerPage({
                   variant="outline"
                   size="sm"
                   onClick={handleCheckUpdates}
-                  className="text-xs h-8"
+                  className="text-xs h-8 cursor-pointer"
                 >
                   Check Again
                 </Button>
               </div>
             )}
 
-            {updateState === "available" && (
+            {(updateState === "available" || (updateState === "upToDate" && githubNewer)) && (
               <div className="flex items-center gap-2.5">
-                <Button
-                  onClick={handleDownloadUpdate}
-                  className="gap-2 bg-brand text-brand-foreground hover:bg-brand/90"
-                >
-                  <Download className="size-4" />
-                  Download v{latestVersion.version} ({latestVersion.downloadSize})
-                </Button>
+                {snapshot?.status === "available" ? (
+                  <Button
+                    onClick={handleDownloadUpdate}
+                    className="gap-2 bg-brand text-brand-foreground hover:bg-brand/90 cursor-pointer"
+                  >
+                    <Download className="size-4" />
+                    Download & Verify v{availableVersion}
+                  </Button>
+                ) : (
+                  githubNewer?.installerUrl && (
+                    <Button
+                      onClick={() => handleOpenExternal(githubNewer.installerUrl!)}
+                      className="gap-2 bg-brand text-brand-foreground hover:bg-brand/90 cursor-pointer"
+                    >
+                      <ExternalLink className="size-4" />
+                      Download v{githubNewer.version}
+                    </Button>
+                  )
+                )}
               </div>
             )}
 
             {updateState === "downloading" && (
-              <div className="w-56 space-y-1.5">
+              <div className="w-60 space-y-1.5">
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Downloading...</span>
+                  <span>
+                    Downloading v{availableVersion} ({formatMb(snapshot?.downloadedBytes ?? 0)}
+                    {snapshot?.totalBytes ? ` / ${formatMb(snapshot.totalBytes)}` : ""})
+                  </span>
                   <span className="font-mono font-bold text-foreground">{downloadProgress}%</span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -239,28 +406,74 @@ export function UpgradeManagerPage({
             {updateState === "ready" && (
               <Button
                 onClick={handleRestartToUpdate}
-                className="gap-2 bg-emerald-600 text-white hover:bg-emerald-700"
+                className="gap-2 bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
               >
                 <RotateCcw className="size-4" />
-                Restart to Apply v{latestVersion.version}
+                Restart to Apply v{availableVersion}
+              </Button>
+            )}
+
+            {updateState === "restarting" && (
+              <Button disabled variant="outline" className="gap-2">
+                <RefreshCw className="size-4 animate-spin text-emerald-500" />
+                Installing & restarting...
               </Button>
             )}
           </div>
         </div>
 
         {/* Update Notice if Available */}
-        {updateState === "available" && (
-          <div className="mt-4 rounded-lg bg-brand/5 border border-brand/20 p-3.5 text-xs text-foreground/90 flex items-start gap-2.5">
-            <Sparkles className="size-4 text-brand shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-foreground">
-                Version {latestVersion.version} is ready to download!
-              </p>
-              <p className="mt-0.5 text-muted-foreground">
-                Includes meeting transcription with Granola-style notes, app-specific behaviour
-                adaptation, and improved global key management.
-              </p>
+        {(updateState === "available" ||
+          (githubNewer && updateState !== "ready" && updateState !== "downloading")) &&
+          availableVersion && (
+            <div className="mt-4 rounded-lg bg-brand/5 border border-brand/20 p-3.5 text-xs text-foreground/90 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Sparkles className="size-4 text-brand shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-foreground">
+                    Moustache v{availableVersion} is available!
+                  </p>
+                  <p className="mt-0.5 text-muted-foreground">
+                    {snapshot?.releaseNotes ??
+                      githubNewer?.title ??
+                      "New release available from GitHub Releases."}
+                  </p>
+                </div>
+              </div>
+              {githubNewer?.installerUrl && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleOpenExternal(githubNewer.installerUrl!)}
+                  className="gap-1.5 text-xs cursor-pointer"
+                >
+                  <ExternalLink className="size-3.5" />
+                  Open GitHub Installer
+                </Button>
+              )}
             </div>
+          )}
+
+        {effectiveError && (
+          <div
+            className="mt-4 rounded-lg bg-destructive/10 border border-destructive/30 p-3.5 text-xs text-destructive flex flex-wrap items-center justify-between gap-2"
+            role="alert"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              <span>{effectiveError}</span>
+            </div>
+            {githubNewer?.installerUrl && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleOpenExternal(githubNewer.installerUrl!)}
+                className="gap-1.5 text-xs cursor-pointer"
+              >
+                <ExternalLink className="size-3.5" />
+                Download v{githubNewer.version} directly
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -275,13 +488,13 @@ export function UpgradeManagerPage({
           </h2>
 
           <div className="space-y-2">
-            {RELEASES_CATALOG.map((rel) => {
+            {releases.map((rel) => {
               const isSelected = selectedVersion.version === rel.version;
               return (
                 <button
                   key={rel.version}
                   type="button"
-                  onClick={() => setSelectedVersion(rel)}
+                  onClick={() => setSelectedVersionId(rel.version)}
                   className={cn(
                     "w-full rounded-lg border p-3.5 text-left transition-colors cursor-pointer",
                     isSelected
@@ -320,8 +533,11 @@ export function UpgradeManagerPage({
             </h3>
 
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Check Frequency</span>
+              <label htmlFor="update-frequency" className="text-muted-foreground">
+                Check Frequency
+              </label>
               <select
+                id="update-frequency"
                 aria-label="Check Frequency"
                 value={frequency}
                 onChange={(e) => setFrequency(e.target.value)}
@@ -356,7 +572,7 @@ export function UpgradeManagerPage({
 
         {/* Right: Selected Version Changelog Details */}
         <div className="lg:col-span-8 flex flex-col min-h-0 bg-card rounded-xl border border-border/80 p-5">
-          <div className="border-b border-border/60 pb-4 mb-4 flex items-start justify-between">
+          <div className="border-b border-border/60 pb-4 mb-4 flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-2.5">
                 <h2 className="text-xl font-bold text-foreground">
@@ -372,9 +588,22 @@ export function UpgradeManagerPage({
                 Released on {selectedVersion.releaseDate} • {selectedVersion.title}
               </p>
             </div>
-            <span className="rounded-md bg-muted px-2.5 py-1 text-xs font-mono text-muted-foreground">
-              Size: {selectedVersion.downloadSize}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-muted px-2.5 py-1 text-xs font-mono text-muted-foreground">
+                Size: {selectedVersion.downloadSize}
+              </span>
+              {selectedVersion.htmlUrl && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleOpenExternal(selectedVersion.htmlUrl!)}
+                  className="gap-1 text-xs h-7 cursor-pointer"
+                >
+                  <ExternalLink className="size-3" />
+                  GitHub
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="space-y-4 text-xs">

@@ -14,6 +14,8 @@ pub fn provider_from_env() -> (LlmProviderId, String) {
         Ok("anthropic") => LlmProviderId::Anthropic,
         Ok("openai") => LlmProviderId::OpenAi,
         Ok("groq") => LlmProviderId::Groq,
+        Ok("hetzner") => LlmProviderId::Hetzner,
+        Ok("openrouter") => LlmProviderId::OpenRouter,
         _ => LlmProviderId::Ollama,
     };
     let model = std::env::var("SHRIMP_EVAL_MODEL").unwrap_or_default();
@@ -28,17 +30,21 @@ pub fn settings_for(provider: LlmProviderId, model: &str) -> Settings {
         LlmProviderId::Anthropic => settings.ai.anthropic_model = model.into(),
         LlmProviderId::OpenAi => settings.ai.openai_model = model.into(),
         LlmProviderId::Groq => settings.ai.groq_model = model.into(),
+        LlmProviderId::Hetzner => settings.ai.hetzner_model = model.into(),
+        LlmProviderId::OpenRouter => settings.ai.openrouter_model = model.into(),
         LlmProviderId::Ollama => settings.ai.ollama_model = model.into(),
     }
     settings
 }
 
-/// Keys from ANTHROPIC_API_KEY, OPENAI_API_KEY and GROQ_API_KEY, in memory.
+/// Keys from ANTHROPIC_API_KEY, OPENAI_API_KEY, GROQ_API_KEY, HETZNER_API_KEY and OPENROUTER_API_KEY, in memory.
 pub fn secrets() -> Arc<Secrets> {
     let keys = [
         (KeyAccount::Anthropic, "ANTHROPIC_API_KEY"),
         (KeyAccount::OpenAi, "OPENAI_API_KEY"),
         (KeyAccount::Groq, "GROQ_API_KEY"),
+        (KeyAccount::Hetzner, "HETZNER_API_KEY"),
+        (KeyAccount::OpenRouter, "OPENROUTER_API_KEY"),
     ]
     .into_iter()
     .filter_map(|(account, variable)| Some((account, std::env::var(variable).ok()?)));

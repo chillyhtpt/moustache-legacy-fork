@@ -71,12 +71,14 @@ export const core: CoreCatalog = {
   nav: {
     label: "Principal",
     home: "Inicio",
+    meetings: "Reuniones",
     insights: "Estadísticas",
     dictionary: "Diccionario",
     snippets: "Fragmentos",
     style: "Estilo",
     transforms: "Transformaciones",
     settings: "Ajustes",
+    updates: "Actualizaciones",
     help: "Ayuda",
   },
   settings: {

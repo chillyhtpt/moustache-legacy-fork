@@ -24,7 +24,13 @@ function backend(models: ModelStatus[]) {
   return (cmd: string) => {
     switch (cmd) {
       case "app_info":
-        return { name: "Moustache", version: "0.1.0", os: "macos", arch: "aarch64", userName: "Alex" };
+        return {
+          name: "Moustache",
+          version: "0.1.0",
+          os: "macos",
+          arch: "aarch64",
+          userName: "Alex",
+        };
       case "get_models":
         return models;
       case "get_permissions":
@@ -58,7 +64,9 @@ describe("App", () => {
   it("shows the app info returned by the backend", async () => {
     mockIPC(backend([model({})]), { shouldMockEvents: true });
     render(<App />);
-    expect(await screen.findByTestId("app-info")).toHaveTextContent("Moustache 0.1.0 · macos/aarch64");
+    expect(await screen.findByTestId("app-info")).toHaveTextContent(
+      "Moustache 0.1.0 · macos/aarch64",
+    );
   });
 
   it("shows an error when the backend call fails", async () => {

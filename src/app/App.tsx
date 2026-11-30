@@ -166,12 +166,7 @@ function CurrentPage({
 }: CurrentPageProps) {
   switch (page) {
     case "home":
-      return (
-        <HomePage
-          onOpenInsights={() => onNavigate("insights")}
-          onOpenMeetings={() => onNavigate("meetings")}
-        />
-      );
+      return <HomePage onOpenInsights={() => onNavigate("insights")} />;
     case "meetings":
       return <MeetingPage />;
     case "appRules":

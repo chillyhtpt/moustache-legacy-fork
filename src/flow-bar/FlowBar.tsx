@@ -170,7 +170,17 @@ export function FlowBar() {
       aria-label={t("bar.region")}
       ref={rootRef}
       onMouseEnter={() => hover(true)}
-      onMouseLeave={() => hover(false)}
+      onMouseLeave={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX <= rect.left ||
+          event.clientX >= rect.right ||
+          event.clientY <= rect.top ||
+          event.clientY >= rect.bottom
+        ) {
+          hover(false);
+        }
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         setWandMenu(false);

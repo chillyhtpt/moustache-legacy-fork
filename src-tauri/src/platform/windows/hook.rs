@@ -44,7 +44,7 @@ use crate::platform::PlatformError;
 
 /// After Shrimp sends keys, the async key state briefly disagrees with the
 /// keys the user holds; the hooks don't correct their modifiers meanwhile.
-const AFTER_SENDING: Duration = Duration::from_millis(500);
+const AFTER_SENDING: Duration = Duration::from_millis(100);
 const MENU_MODIFIERS: Modifiers = Modifiers::CMD.union(Modifiers::OPT);
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const WTS_CONSOLE_CONNECT: usize = 0x1;
@@ -409,7 +409,9 @@ fn on_key(state: &mut State, vk: u16, scan_code: u32, extended: bool, down: bool
     let swallow = if !down {
         state.swallowed_keys.remove(&key)
     } else if state.swallowed_keys.contains(&key) {
-        true
+        // Ignore OS key auto-repeat for an already swallowed key so holding
+        // Caps Lock doesn't flood the hotkey channel.
+        return (true, false);
     } else if filter.blocks(state.modifiers, Some(key))
         || (filter.recording && key == Key::CapsLock)
     {

@@ -12,19 +12,19 @@
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   --hud: rgb(24 24 27 / 0.94);
-  --hud-rest: rgb(24 24 27 / 0.74);
+  --hud-rest: rgb(24 24 27 / 0.86);
   --hud-card: rgb(28 28 31 / 0.98);
-  --hud-line: rgb(255 255 255 / 0.13);
+  --hud-line: rgb(255 255 255 / 0.16);
   --hud-text: #f4f4f5;
-  --hud-muted: rgb(244 244 245 / 0.62);
+  --hud-muted: rgb(244 244 245 / 0.7);
   --hud-fill: rgb(255 255 255 / 0.12);
-  --hud-fill-hover: rgb(255 255 255 / 0.2);
+  --hud-fill-hover: rgb(255 255 255 / 0.22);
   --hud-red: #ff453a;
   --hud-yellow: #ffd60a;
   --hud-green: #30d158;
   /* Command Mode and AI edits keep their own hue, so they can't pass for dictation. */
   --hud-ai: #bf5af2;
-  --hud-highlight: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --hud-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
 }
 
 html,
@@ -64,6 +64,10 @@ body.edge-right {
 
 button {
   font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
   cursor: default;
 }
 
@@ -72,7 +76,9 @@ button:focus-visible {
   outline-offset: 1px;
 }
 
-/* Sized by its content, not the window: the window follows this box. */
+/* Sized by its content, not the window: the window follows this box.
+   Padding keeps shadows and the privacy dot unclipped inside the transparent
+   window without forcing GPU layer resampling across DPI scales. */
 .flow-bar {
   position: relative;
   margin: 0 auto;
@@ -81,12 +87,9 @@ button:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 4px;
+  padding: 6px 8px;
   box-sizing: border-box;
-  will-change: transform, opacity;
-  transform: translate3d(0, 0, 0);
   -webkit-font-smoothing: antialiased;
-  overflow: hidden;
 }
 
 .flow-bar:empty {
@@ -114,45 +117,48 @@ button:focus-visible {
   border: 1px solid var(--hud-line);
   border-radius: 999px;
   background: var(--hud);
-  backdrop-filter: blur(24px) saturate(190%);
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37), var(--hud-highlight);
+  box-shadow:
+    0 3px 10px 0 rgb(0 0 0 / 0.34),
+    var(--hud-highlight);
   color: var(--hud-text);
-  will-change: transform, width, height;
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out;
 }
 
+/* Keep layout dimensions integer-aligned on hover so the capsule and mic icon stay razor-sharp at every DPI. */
 .pill-idle {
   width: 72px;
   height: 28px;
   padding: 0 14px;
-  border-radius: 9999px;
+  border-radius: 999px;
   background: var(--hud-rest);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   border: 1px solid var(--hud-line);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32), var(--hud-highlight);
+  box-shadow:
+    0 2px 10px rgb(0 0 0 / 0.3),
+    var(--hud-highlight);
   transition:
-    background-color 160ms ease-out,
-    border-color 160ms ease-out,
-    transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
-    width 240ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 200ms ease-out;
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out;
 }
 
 .pill-idle:hover {
-  width: 84px;
-  background: var(--hud);
-  transform: scale(1.04);
-  border-color: rgba(255, 255, 255, 0.24);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), var(--hud-highlight);
+  background: rgb(32 32 36 / 0.96);
+  border-color: rgb(255 255 255 / 0.3);
+  box-shadow:
+    0 4px 12px rgb(0 0 0 / 0.42),
+    var(--hud-highlight);
 }
 
 .pill-idle-mic {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   color: var(--hud-muted);
   transition: color 150ms ease-out;
 }
@@ -508,11 +514,11 @@ button:focus-visible {
   gap: 3px;
   padding: 3px 6px;
   border: 1px solid var(--hud-line);
-  border-radius: 9999px;
+  border-radius: 999px;
   background: var(--hud);
-  backdrop-filter: blur(24px) saturate(190%);
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), var(--hud-highlight);
+  box-shadow:
+    0 4px 14px rgb(0 0 0 / 0.36),
+    var(--hud-highlight);
   margin-bottom: 2px;
   animation: card-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -548,12 +554,14 @@ button:focus-visible {
 .bar-menu {
   display: flex;
   flex-direction: column;
-  min-width: 184px;
-  padding: 4px;
+  min-width: 192px;
+  padding: 5px;
   border: 1px solid var(--hud-line);
-  border-radius: 11px;
-  background: rgb(30 30 33 / 0.98);
-  box-shadow: var(--hud-highlight);
+  border-radius: 12px;
+  background: rgb(28 28 32 / 0.98);
+  box-shadow:
+    0 8px 24px rgb(0 0 0 / 0.44),
+    var(--hud-highlight);
   animation: card-in 200ms var(--ease-out-quint);
 }
 
@@ -631,7 +639,6 @@ button:focus-visible {
   align-items: center;
   gap: 2px;
   height: 20px;
-  margin: -4px 0;
 }
 
 .wand button {

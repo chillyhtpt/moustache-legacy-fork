@@ -122,6 +122,17 @@ fn read(path: &Path) -> Option<Settings> {
     }
     match serde_json::from_value::<Settings>(value) {
         Ok(mut settings) => {
+            if settings.version < SETTINGS_VERSION {
+                // v1 first-launch pinned a single OS locale with auto_detect=false.
+                // Upgrade single-language automatic defaults to full auto-detect.
+                if !settings.languages.auto_detect
+                    && settings.languages.selected.len() <= 1
+                    && settings.languages.active.is_none()
+                {
+                    settings.languages.auto_detect = true;
+                }
+                settings.version = SETTINGS_VERSION;
+            }
             settings.normalize();
             if let Err(error) = settings.validate() {
                 log::warn!(
@@ -235,6 +246,20 @@ mod tests {
         assert!(SettingsStore::load(path).get().onboarding.completed);
         let fresh = SettingsStore::load(dir.path().join("missing.json"));
         assert!(!fresh.get().onboarding.completed);
+    }
+
+    #[test]
+    fn v1_single_language_upgrades_to_auto_detect() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"version": 1, "languages": {"autoDetect": false, "selected": ["en-US"]}}"#,
+        )
+        .unwrap();
+        let loaded = SettingsStore::load(path).get();
+        assert!(loaded.languages.auto_detect);
+        assert_eq!(loaded.version, SETTINGS_VERSION);
     }
 
     #[test]

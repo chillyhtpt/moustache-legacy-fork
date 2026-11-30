@@ -56,6 +56,31 @@ function backend(health: AppHealth = HEALTHY, extra: Record<string, () => unknow
     repair_data: () => null,
     move_to_applications: () => null,
     quit_app: () => null,
+    get_update_status: () => ({
+      currentVersion: "1.2.0",
+      configured: true,
+      status: "idle",
+      availableVersion: null,
+      releaseNotes: null,
+      releaseDate: null,
+      downloadedBytes: 0,
+      totalBytes: null,
+      upToDate: false,
+      error: null,
+    }),
+    check_for_updates: () => ({
+      currentVersion: "1.2.0",
+      configured: true,
+      status: "checking",
+      availableVersion: null,
+      releaseNotes: null,
+      releaseDate: null,
+      downloadedBytes: 0,
+      totalBytes: null,
+      upToDate: false,
+      error: null,
+    }),
+    fetch_github_releases: () => [],
     ...extra,
   });
 }
@@ -73,12 +98,14 @@ describe("App navigation", () => {
       .map((button) => button.textContent);
     expect(names).toEqual([
       "Home",
+      "Meetings",
       "Insights",
       "Dictionary",
       "Snippets",
       "Style",
       "Transforms",
       "Settings",
+      "Updates",
       "Help",
     ]);
   });
@@ -88,15 +115,15 @@ describe("App navigation", () => {
     render(<App />);
     await screen.findByRole("heading", { name: /Alex$/ });
     fireEvent.keyDown(window, { key: "ArrowDown", altKey: true });
-    expect(current()).toHaveTextContent("Insights");
+    expect(current()).toHaveTextContent("Meetings");
     fireEvent.click(screen.getByRole("button", { name: "Help" }));
     expect(await screen.findByRole("heading", { name: "Help", level: 1 })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "[", metaKey: true });
-    expect(current()).toHaveTextContent("Insights");
+    expect(current()).toHaveTextContent("Meetings");
     fireEvent.keyDown(window, { key: "[", metaKey: true });
     expect(current()).toHaveTextContent("Home");
     fireEvent.keyDown(window, { key: "]", metaKey: true });
-    expect(current()).toHaveTextContent("Insights");
+    expect(current()).toHaveTextContent("Meetings");
   });
 
   it("opens the AI provider page from a notice", async () => {
@@ -131,21 +158,21 @@ describe("Settings pages", () => {
         .map((tab) => tab.textContent),
     ).toEqual([
       "General",
-      "System",
-      "Data and privacy",
       "Speech engine",
       "AI provider",
-      "Experimental",
+      "Data and privacy",
       "Vibe coding",
+      "System",
+      "Experimental",
     ]);
     const general = screen.getByRole("tab", { name: "General" });
     expect(general).toHaveAttribute("aria-selected", "true");
     general.focus();
     fireEvent.keyDown(general, { key: "ArrowDown" });
-    expect(screen.getByRole("tab", { name: "System" })).toHaveFocus();
-    expect(await screen.findByRole("switch", { name: "Launch at login" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Speech engine" })).toHaveFocus();
+    expect(await screen.findByRole("radiogroup", { name: "Speech engine" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "ArrowDown", altKey: true });
-    expect(screen.getByRole("tab", { name: "Data and privacy" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "AI provider" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -164,7 +191,7 @@ describe("Settings pages", () => {
       window.removeEventListener("keydown", sidebar);
     }
     expect(handled).toEqual([true]);
-    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Vibe coding");
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Experimental");
   });
 
   it("turns launch at login on, hides the Dock icon and resets after confirming", async () => {

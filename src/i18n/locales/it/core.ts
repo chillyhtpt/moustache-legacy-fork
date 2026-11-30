@@ -71,12 +71,14 @@ export const core: CoreCatalog = {
   nav: {
     label: "Principale",
     home: "Home",
+    meetings: "Riunioni",
     insights: "Statistiche",
     dictionary: "Dizionario",
     snippets: "Snippet",
     style: "Stile",
     transforms: "Trasformazioni",
     settings: "Impostazioni",
+    updates: "Aggiornamenti",
     help: "Aiuto",
   },
   settings: {
@@ -99,7 +101,8 @@ export const core: CoreCatalog = {
   system: {
     title: "Sistema",
     launchAtLogin: "Apri al login",
-    launchAtLoginBody: "Moustache si avvia in background quando accedi, pronto nella barra dei menu.",
+    launchAtLoginBody:
+      "Moustache si avvia in background quando accedi, pronto nella barra dei menu.",
     showInDock: "Mostra l'app nel Dock",
     showInDockBody:
       "Altrimenti Moustache resta nella barra dei menu e appare nel Dock solo mentre la sua finestra è aperta.",

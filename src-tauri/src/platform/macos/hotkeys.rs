@@ -39,11 +39,22 @@ pub enum RawInput {
     Click,
 }
 
-#[derive(Default)]
 struct Shared {
     matcher: Matcher,
     recording: Option<Recording>,
     protected: Vec<Action>,
+    stuck_after: Duration,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            matcher: Matcher::default(),
+            recording: None,
+            protected: Vec::new(),
+            stuck_after: STUCK_AFTER,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -114,6 +125,10 @@ impl HotkeyBackend for MacHotkeys {
 
     fn set_protected(&mut self, actions: &[Action]) {
         lock(&self.shared).protected = actions.to_vec();
+    }
+
+    fn set_stuck_timeout(&mut self, timeout: Duration) {
+        lock(&self.shared).stuck_after = timeout;
     }
 
     fn set_recording(&mut self, recording: Option<Recording>) {
@@ -252,10 +267,11 @@ fn tick(shared: &mut Shared) -> Vec<HotkeyEvent> {
         matched.extend(shared.matcher.release_key(Key::CapsLock));
     }
     let protected = shared.protected.clone();
+    let stuck_after = shared.stuck_after;
     matched.extend(
         shared
             .matcher
-            .release_stuck(Instant::now(), STUCK_AFTER, &protected),
+            .release_stuck(Instant::now(), stuck_after, &protected),
     );
     matched.into_iter().map(to_event).collect()
 }

@@ -1,18 +1,18 @@
-//! Updates (PKG-03, PKG-04): the tray's "Check for updates…", and a check
-//! soon after launch and every six hours, look for a newer release on the
-//! feed set at build time (`plugins.updater.endpoints`, see
-//! docs/RELEASING.md). A release is downloaded and its signature checked
-//! before "Update ready, restart now?" is offered. Installing waits until no
-//! dictation is running, then Shrimp restarts; the first launch of the new
-//! version opens the main window (`app::setup`).
+//! Updates (PKG-03, PKG-04): the tray's "Check for updates…", Upgrade Manager UI,
+//! and a background check soon after launch and every six hours look for a newer
+//! release on the feed set at build time (`plugins.updater.endpoints`).
+//! Releases are downloaded and their signatures verified before "Restart now" is
+//! offered. Installing waits until no dictation is running, then Moustache restarts.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
+use super::events::UPDATE_STATUS_EVENT;
 use super::tray;
 use crate::dictation::{ControllerHandle, DictationState};
 use crate::notify::{Notice, NoticeAction};
@@ -31,16 +31,34 @@ const SETTLE_AFTER_DICTATION: Duration = Duration::from_secs(6);
 
 pub type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Status {
     /// No feed was set at build time.
     Unconfigured,
     Idle,
     Checking,
+    Available,
     Downloading,
     Ready,
     /// Waiting for dictation to finish, then installing.
     Restarting,
+}
+
+/// Snapshot of the updater state exposed to the Upgrade Manager frontend.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSnapshot {
+    pub current_version: String,
+    pub configured: bool,
+    pub status: Status,
+    pub available_version: Option<String>,
+    pub release_notes: Option<String>,
+    pub release_date: Option<String>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub up_to_date: bool,
+    pub error: Option<String>,
 }
 
 struct Ready {
@@ -50,7 +68,12 @@ struct Ready {
 
 struct Inner {
     status: Status,
+    available: Option<Update>,
     ready: Option<Ready>,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    up_to_date: bool,
+    error: Option<String>,
 }
 
 pub struct Updates {
@@ -75,7 +98,12 @@ impl Updates {
             notify,
             inner: Mutex::new(Inner {
                 status,
+                available: None,
                 ready: None,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                up_to_date: false,
+                error: None,
             }),
         }
     }
@@ -84,18 +112,25 @@ impl Updates {
         self.lock().status
     }
 
-    /// Moves from `from` to `to`; false when the status was something else.
-    fn advance(&self, from: Status, to: Status) -> bool {
-        let mut inner = self.lock();
-        let moved = inner.status == from;
-        if moved {
-            inner.status = to;
+    pub fn snapshot<R: Runtime>(&self, app: &AppHandle<R>) -> UpdateSnapshot {
+        let inner = self.lock();
+        let meta = inner
+            .ready
+            .as_ref()
+            .map(|r| &r.update)
+            .or(inner.available.as_ref());
+        UpdateSnapshot {
+            current_version: app.package_info().version.to_string(),
+            configured: inner.status != Status::Unconfigured,
+            status: inner.status,
+            available_version: meta.map(|u| u.version.clone()),
+            release_notes: meta.and_then(|u| u.body.clone()),
+            release_date: meta.and_then(|u| u.date.as_ref().map(|d| d.to_string())),
+            downloaded_bytes: inner.downloaded_bytes,
+            total_bytes: inner.total_bytes,
+            up_to_date: inner.up_to_date,
+            error: inner.error.clone(),
         }
-        moved
-    }
-
-    fn set(&self, status: Status) {
-        self.lock().status = status;
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -125,7 +160,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;
         loop {
-            check(&app, false);
+            check(&app, false, true);
             tokio::time::sleep(AUTO_CHECK).await;
         }
     });
@@ -136,7 +171,7 @@ pub fn menu_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
     let status = state(app).map_or(Status::Unconfigured, |updates| updates.status());
     let (text, enabled) = match status {
         Status::Unconfigured => (t!("tray.updatesNotConfigured"), false),
-        Status::Idle => (t!("tray.checkForUpdates"), true),
+        Status::Idle | Status::Available => (t!("tray.checkForUpdates"), true),
         Status::Checking => (t!("tray.checkingForUpdates"), false),
         Status::Downloading => (t!("tray.downloadingUpdate"), false),
         Status::Ready => (t!("tray.restartToUpdate"), true),
@@ -148,24 +183,53 @@ pub fn menu_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
 pub fn menu_clicked<R: Runtime>(app: &AppHandle<R>) {
     match state(app).map(|updates| updates.status()) {
         Some(Status::Ready) => restart_when_idle(app),
-        Some(Status::Idle) => check(app, true),
+        Some(Status::Available) => download_available(app, true),
+        Some(Status::Idle) => check(app, true, true),
         _ => {}
     }
 }
 
-/// Looks for a newer release and downloads it. A `manual` check also says
-/// when Shrimp is up to date or the check failed.
-pub fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
+/// Returns the current snapshot for UI consumers.
+pub fn snapshot<R: Runtime>(app: &AppHandle<R>) -> UpdateSnapshot {
+    match state(app) {
+        Some(updates) => updates.snapshot(app),
+        None => UpdateSnapshot {
+            current_version: app.package_info().version.to_string(),
+            configured: false,
+            status: Status::Unconfigured,
+            available_version: None,
+            release_notes: None,
+            release_date: None,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            up_to_date: false,
+            error: None,
+        },
+    }
+}
+
+/// Looks for a newer release and optionally downloads it immediately.
+pub fn check<R: Runtime>(app: &AppHandle<R>, manual: bool, auto_download: bool) {
     let Some(updates) = state(app) else {
         return;
     };
-    if !updates.advance(Status::Idle, Status::Checking) {
-        if manual && updates.status() == Status::Ready {
-            offer_restart(&updates);
+    {
+        let mut inner = updates.lock();
+        if inner.status == Status::Ready {
+            drop(inner);
+            if manual {
+                offer_restart(&updates);
+            }
+            return;
         }
-        return;
+        if !matches!(inner.status, Status::Idle | Status::Available) {
+            return;
+        }
+        inner.status = Status::Checking;
+        inner.up_to_date = false;
+        inner.error = None;
     }
-    refresh_tray(app);
+    emit_and_refresh(app, &updates);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let found = match updater(&app) {
@@ -173,10 +237,26 @@ pub fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
             Err(error) => Err(error),
         };
         match found {
-            Ok(Some(update)) => download(&app, &updates, update, manual).await,
+            Ok(Some(update)) => {
+                if auto_download {
+                    download(&app, &updates, update, manual).await;
+                } else {
+                    let mut inner = updates.lock();
+                    inner.status = Status::Available;
+                    inner.available = Some(update);
+                    inner.up_to_date = false;
+                    inner.error = None;
+                }
+            }
             Ok(None) => {
                 log::info!("no update found");
-                updates.set(Status::Idle);
+                {
+                    let mut inner = updates.lock();
+                    inner.status = Status::Idle;
+                    inner.available = None;
+                    inner.up_to_date = true;
+                    inner.error = None;
+                }
                 if manual {
                     let version = app.package_info().version.to_string();
                     (updates.notify)(Notice::info(t!(
@@ -187,7 +267,13 @@ pub fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
             }
             Err(error) => {
                 log::warn!("could not check for updates: {error}");
-                updates.set(Status::Idle);
+                let message = error.to_string();
+                {
+                    let mut inner = updates.lock();
+                    inner.status = Status::Idle;
+                    inner.up_to_date = false;
+                    inner.error = Some(message);
+                }
                 if manual {
                     (updates.notify)(Notice::error(t!(
                         "notice.update.checkFailed",
@@ -196,7 +282,30 @@ pub fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
                 }
             }
         }
-        refresh_tray(&app);
+        emit_and_refresh(&app, &updates);
+    });
+}
+
+/// Downloads an already-discovered update (`Status::Available`).
+pub fn download_available<R: Runtime>(app: &AppHandle<R>, manual: bool) {
+    let Some(updates) = state(app) else {
+        return;
+    };
+    let update = {
+        let mut inner = updates.lock();
+        if inner.status != Status::Available {
+            return;
+        }
+        inner.available.take()
+    };
+    let Some(update) = update else {
+        check(app, manual, true);
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        download(&app, &updates, update, manual).await;
+        emit_and_refresh(&app, &updates);
     });
 }
 
@@ -214,9 +323,16 @@ fn updater<R: Runtime>(app: &AppHandle<R>) -> tauri_plugin_updater::Result<Updat
 }
 
 async fn download<R: Runtime>(app: &AppHandle<R>, updates: &Updates, update: Update, manual: bool) {
-    log::info!("downloading Shrimp {}", update.version);
-    updates.set(Status::Downloading);
-    refresh_tray(app);
+    log::info!("downloading Moustache {}", update.version);
+    {
+        let mut inner = updates.lock();
+        inner.status = Status::Downloading;
+        inner.available = Some(update.clone());
+        inner.downloaded_bytes = 0;
+        inner.total_bytes = None;
+        inner.error = None;
+    }
+    emit_and_refresh(app, updates);
     if manual {
         let version = update.version.clone();
         (updates.notify)(Notice::info(t!(
@@ -224,19 +340,56 @@ async fn download<R: Runtime>(app: &AppHandle<R>, updates: &Updates, update: Upd
             version = version
         )));
     }
-    // The signature is checked against the public key in the configuration.
-    match update.download(|_, _| {}, || {}).await {
+    let last_emit = Mutex::new(Instant::now());
+    let progress_app = app.clone();
+    let progress_updates = state(app);
+    let result = update
+        .download(
+            |chunk_length, content_length| {
+                if let Some(ref up) = progress_updates {
+                    let mut inner = up.lock();
+                    inner.downloaded_bytes += chunk_length as u64;
+                    if let Some(total) = content_length {
+                        inner.total_bytes = Some(total);
+                    }
+                    drop(inner);
+                    let mut last = last_emit.lock().unwrap_or_else(|e| e.into_inner());
+                    if last.elapsed() >= Duration::from_millis(120) {
+                        *last = Instant::now();
+                        let _ = progress_app.emit(UPDATE_STATUS_EVENT, up.snapshot(&progress_app));
+                    }
+                }
+            },
+            || {},
+        )
+        .await;
+    match result {
         Ok(bytes) => {
             {
                 let mut inner = updates.lock();
+                let total = bytes.len() as u64;
                 inner.status = Status::Ready;
+                inner.available = None;
+                inner.downloaded_bytes = total;
+                inner.total_bytes = Some(total);
+                inner.error = None;
                 inner.ready = Some(Ready { update, bytes });
             }
+            emit_snapshot(app, updates);
             offer_restart(updates);
         }
         Err(error) => {
             log::warn!("could not download the update: {error}");
-            updates.set(Status::Idle);
+            let message = error.to_string();
+            {
+                let mut inner = updates.lock();
+                inner.status = Status::Idle;
+                inner.available = None;
+                inner.downloaded_bytes = 0;
+                inner.total_bytes = None;
+                inner.error = Some(message);
+            }
+            emit_snapshot(app, updates);
             if manual {
                 (updates.notify)(Notice::error(t!(
                     "notice.update.downloadFailed",
@@ -266,10 +419,14 @@ pub fn restart_when_idle<R: Runtime>(app: &AppHandle<R>) {
     let Some(updates) = state(app) else {
         return;
     };
-    if !updates.advance(Status::Ready, Status::Restarting) {
-        return;
+    {
+        let mut inner = updates.lock();
+        if inner.status != Status::Ready {
+            return;
+        }
+        inner.status = Status::Restarting;
     }
-    refresh_tray(app);
+    emit_and_refresh(app, &updates);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut settle = Settle::default();
@@ -287,7 +444,7 @@ pub fn restart_when_idle<R: Runtime>(app: &AppHandle<R>) {
         let Some(ready) = updates.lock().ready.take() else {
             return;
         };
-        log::info!("installing Shrimp {}", ready.update.version);
+        log::info!("installing Moustache {}", ready.update.version);
         let installed =
             tauri::async_runtime::spawn_blocking(move || ready.update.install(&ready.bytes)).await;
         let error = match installed {
@@ -299,12 +456,16 @@ pub fn restart_when_idle<R: Runtime>(app: &AppHandle<R>) {
             Err(error) => error.to_string(),
         };
         log::error!("could not install the update: {error}");
-        updates.set(Status::Idle);
+        {
+            let mut inner = updates.lock();
+            inner.status = Status::Idle;
+            inner.error = Some(error.clone());
+        }
         (updates.notify)(Notice::error(t!(
             "notice.update.installFailed",
             error = error
         )));
-        refresh_tray(&app);
+        emit_and_refresh(&app, &updates);
     });
 }
 
@@ -337,6 +498,15 @@ impl Settle {
 fn state<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<Updates>> {
     app.try_state::<Arc<Updates>>()
         .map(|updates| Arc::clone(&updates))
+}
+
+fn emit_snapshot<R: Runtime>(app: &AppHandle<R>, updates: &Updates) {
+    let _ = app.emit(UPDATE_STATUS_EVENT, updates.snapshot(app));
+}
+
+fn emit_and_refresh<R: Runtime>(app: &AppHandle<R>, updates: &Updates) {
+    emit_snapshot(app, updates);
+    refresh_tray(app);
 }
 
 fn refresh_tray<R: Runtime>(app: &AppHandle<R>) {

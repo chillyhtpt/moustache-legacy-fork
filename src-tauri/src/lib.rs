@@ -122,6 +122,12 @@ pub fn run() {
                 commands::system::reset_app,
                 commands::system::move_to_applications,
                 commands::system::quit_app,
+                commands::updates::get_update_status,
+                commands::updates::check_for_updates,
+                commands::updates::download_update,
+                commands::updates::install_update,
+                commands::updates::fetch_github_releases,
+                commands::updates::open_release_url,
                 $($dev)*
             ]
         };

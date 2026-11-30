@@ -11,14 +11,37 @@ use super::transforms::{TransformSettings, custom_key};
 use crate::hotkeys::{Action, Trigger};
 use crate::{t, tn};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub const DEFAULT_HOLD_THRESHOLD_MS: u64 = 250;
+pub const DEFAULT_DOUBLE_TAP_WINDOW_MS: u64 = 400;
+pub const DEFAULT_STUCK_KEY_TIMEOUT_SECS: u64 = 10;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ShortcutSettings {
     /// Bindings per action, in trigger notation ("Ctrl+Opt", "Mouse4").
     pub bindings: BTreeMap<String, Vec<String>>,
+    /// How long a push-to-talk key must be held before release transcribes
+    /// directly instead of starting the double-tap window (in ms).
+    pub hold_threshold_ms: u64,
+    /// Window after a short tap to catch a double-tap for hands-free (in ms).
+    pub double_tap_window_ms: u64,
+    /// Seconds before a non-recording stuck shortcut is auto-released.
+    pub stuck_key_timeout_secs: u64,
     /// Phase 3's single Press Enter shortcut, moved into `bindings` on load.
     #[serde(skip_serializing)]
     pub press_enter: Option<String>,
+}
+
+impl Default for ShortcutSettings {
+    fn default() -> Self {
+        Self {
+            bindings: BTreeMap::new(),
+            hold_threshold_ms: DEFAULT_HOLD_THRESHOLD_MS,
+            double_tap_window_ms: DEFAULT_DOUBLE_TAP_WINDOW_MS,
+            stuck_key_timeout_secs: DEFAULT_STUCK_KEY_TIMEOUT_SECS,
+            press_enter: None,
+        }
+    }
 }
 
 const CORE_ACTIONS: [Action; 10] = [
@@ -72,6 +95,24 @@ impl ShortcutSettings {
             {
                 return Err(t!("error.shortcuts.invalid", shortcut = bad));
             }
+        }
+        if !(100..=1_000).contains(&self.hold_threshold_ms) {
+            return Err(format!(
+                "holdThresholdMs must be between 100 and 1000 ms (got {})",
+                self.hold_threshold_ms
+            ));
+        }
+        if !(150..=1_000).contains(&self.double_tap_window_ms) {
+            return Err(format!(
+                "doubleTapWindowMs must be between 150 and 1000 ms (got {})",
+                self.double_tap_window_ms
+            ));
+        }
+        if !(3..=60).contains(&self.stuck_key_timeout_secs) {
+            return Err(format!(
+                "stuckKeyTimeoutSecs must be between 3 and 60 seconds (got {})",
+                self.stuck_key_timeout_secs
+            ));
         }
         Ok(())
     }

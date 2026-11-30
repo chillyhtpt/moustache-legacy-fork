@@ -122,10 +122,12 @@ export const controls: ControlsCatalog = {
   },
   flowBarMenu: {
     label: "Menú de la Flow Bar",
+    start: "Iniciar dictado",
     microphone: "Micrófono ›",
     pasteLast: "Pegar la última transcripción",
     history: "Historial de transcripciones",
     settings: "Ajustes",
+    updates: "Actualizaciones",
     hide: "Ocultar durante 1 hora",
   },
   answer: {

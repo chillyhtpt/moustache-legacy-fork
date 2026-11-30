@@ -10,9 +10,25 @@ use serde::Deserialize;
 
 use crate::hotkeys::Action;
 
-/// A press shorter than this is a tap, and a second press within this window
-/// after a tap locks hands-free (CORE-03, CORE-05, CORE-09).
-pub const TAP_WINDOW: Duration = Duration::from_millis(500);
+/// Default minimum hold time before release finishes immediately (ms).
+pub const DEFAULT_HOLD_THRESHOLD: Duration = Duration::from_millis(250);
+/// Default window after a quick tap to detect a double-tap for hands-free (ms).
+pub const TAP_WINDOW: Duration = Duration::from_millis(400);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GestureTiming {
+    pub hold_threshold: Duration,
+    pub double_tap_window: Duration,
+}
+
+impl Default for GestureTiming {
+    fn default() -> Self {
+        Self {
+            hold_threshold: DEFAULT_HOLD_THRESHOLD,
+            double_tap_window: TAP_WINDOW,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordingMode {
@@ -101,6 +117,7 @@ pub struct Gestures {
     next_token: u64,
     /// The session is a Command Mode session (CMD-01).
     command: bool,
+    timing: GestureTiming,
 }
 
 impl Default for Gestures {
@@ -110,11 +127,15 @@ impl Default for Gestures {
             push_to_talk_down: false,
             next_token: 0,
             command: false,
+            timing: GestureTiming::default(),
         }
     }
 }
 
 impl Gestures {
+    pub fn set_timing(&mut self, timing: GestureTiming) {
+        self.timing = timing;
+    }
     pub fn is_recording(&self) -> bool {
         self.mode().is_some()
     }
@@ -248,7 +269,7 @@ impl Gestures {
                 },
                 Press(CommandMode),
             ) if command || input == Press(PushToTalk) => {
-                if by_double_tap && now.duration_since(since) < TAP_WINDOW {
+                if by_double_tap && now.duration_since(since) < self.timing.hold_threshold {
                     (idle, cancel)
                 } else {
                     (Phase::Busy { chord: true }, finish)
@@ -262,7 +283,7 @@ impl Gestures {
                     ..
                 },
                 Bar(BarControl::Start | BarControl::Stop | BarControl::Confirm),
-            ) if now.duration_since(since) < TAP_WINDOW => (idle, cancel),
+            ) if now.duration_since(since) < self.timing.double_tap_window => (idle, cancel),
 
             (
                 Phase::Holding { .. } | Phase::AwaitingSecondTap { .. } | Phase::Locked { .. },
@@ -289,13 +310,13 @@ impl Gestures {
     /// Releasing a held shortcut: a short press waits for a second tap,
     /// a longer one finishes.
     fn release_hold(&mut self, pressed_at: Instant, now: Instant) -> (Phase, Option<Command>) {
-        if now.duration_since(pressed_at) < TAP_WINDOW {
+        if now.duration_since(pressed_at) < self.timing.hold_threshold {
             let token = self.take_token();
             (
                 Phase::AwaitingSecondTap { token },
                 Some(Command::ArmTapTimeout {
                     token,
-                    after: TAP_WINDOW,
+                    after: self.timing.double_tap_window,
                 }),
             )
         } else {
@@ -436,10 +457,7 @@ mod tests {
             s.gestures.is_recording(),
             "audio keeps flowing while waiting"
         );
-        assert_eq!(
-            s.at(700, Input::TapTimeout(token)),
-            Some(Command::Lock)
-        );
+        assert_eq!(s.at(700, Input::TapTimeout(token)), Some(Command::Lock));
         assert!(s.gestures.is_recording());
         assert_eq!(s.gestures.mode(), Some(RecordingMode::Locked));
     }
@@ -597,5 +615,16 @@ mod tests {
         assert!(s.gestures.force_finish());
         assert!(s.gestures.is_busy());
         assert_eq!(s.at(10, Input::Release(PTT)), None);
+    }
+
+    #[test]
+    fn quick_300ms_hold_finishes_on_release() {
+        let mut s = Script::new();
+        assert_eq!(
+            s.at(0, Input::Press(PTT)),
+            Some(Command::Start(RecordingMode::Hold))
+        );
+        assert_eq!(s.at(300, Input::Release(PTT)), Some(Command::Finish));
+        assert!(s.gestures.is_busy());
     }
 }

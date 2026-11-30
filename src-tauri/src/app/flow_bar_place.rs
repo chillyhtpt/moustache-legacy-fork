@@ -35,28 +35,37 @@ pub fn origin(
     height: f64,
     spacing: Spacing,
 ) -> (f64, f64) {
-    let Spacing { pill, margin, room } = spacing;
-    let clamp_x = |x: f64| x.clamp(area.x, (area.x + area.width - width).max(area.x));
-    let clamp_y = |y: f64| y.clamp(area.y, (area.y + area.height - height).max(area.y));
+    let Spacing { pill, margin, .. } = spacing;
+    let clamp_x = |x: f64| {
+        x.clamp(
+            area.x + margin,
+            (area.x + area.width - width - margin).max(area.x + margin),
+        )
+    };
+    let clamp_y = |y: f64| {
+        y.clamp(
+            area.y + margin,
+            (area.y + area.height - height - margin).max(area.y + margin),
+        )
+    };
     match edge {
         Edge::Bottom => {
-            let centre = (area.x + area.width * position).clamp(
-                area.x + room,
-                (area.x + area.width - room).max(area.x + room),
-            );
+            let centre = area.x + area.width * position;
             (
                 clamp_x(centre - width / 2.0),
-                area.y + area.height - height - margin,
+                (area.y + area.height - height - margin).max(area.y + margin),
             )
         }
         Edge::Left | Edge::Right => {
             // The pill's centre stays at `position`; notices grow upwards.
-            let pill_centre = (area.y + area.height * position).max(area.y + room);
+            let min_centre = area.y + margin + pill / 2.0;
+            let max_centre = (area.y + area.height - margin - pill / 2.0).max(min_centre);
+            let pill_centre = (area.y + area.height * position).clamp(min_centre, max_centre);
             let y = clamp_y(pill_centre + pill / 2.0 - height);
             let x = if edge == Edge::Left {
                 area.x + margin
             } else {
-                area.x + area.width - width - margin
+                (area.x + area.width - width - margin).max(area.x + margin)
             };
             (x, y)
         }
@@ -101,11 +110,11 @@ mod tests {
         let (x, y) = origin(AREA, Edge::Bottom, 0.5, 100.0, 40.0, SPACING);
         assert_eq!((x, y), (950.0, 990.0));
         let (x, _) = origin(AREA, Edge::Bottom, 1.0, 100.0, 40.0, SPACING);
-        assert_eq!(x, 1850.0, "room to grow before the right side");
+        assert_eq!(x, 1880.0, "clamped inside right margin");
         let (x, y) = origin(AREA, Edge::Left, 0.5, 100.0, 40.0, SPACING);
         assert_eq!((x, y), (20.0, 530.0));
         let (x, y) = origin(AREA, Edge::Right, 0.0, 100.0, 140.0, SPACING);
-        assert_eq!((x, y), (1880.0, 50.0), "below the menu bar");
+        assert_eq!((x, y), (1880.0, 70.0), "below the menu bar with margin");
     }
 
     #[test]
@@ -116,15 +125,17 @@ mod tests {
     }
 
     #[test]
-    fn hovering_near_an_end_does_not_move_the_pill() {
-        // Language chips above the pill, at the top of the left edge.
+    fn hovering_near_an_end_keeps_the_bar_inside_the_work_area() {
+        // Language chips above the pill, near the top of the left edge.
         let (_, resting) = origin(AREA, Edge::Left, 0.0, 60.0, 40.0, SPACING);
         let (_, hovered) = origin(AREA, Edge::Left, 0.0, 180.0, 80.0, SPACING);
-        assert_eq!(resting + 40.0, hovered + 80.0);
-        // A wider bar at the left end of the bottom edge.
+        assert_eq!(resting, 70.0);
+        assert_eq!(hovered, 70.0);
+        // A wider bar at the left end of the bottom edge stays inside the margin.
         let (narrow, _) = origin(AREA, Edge::Bottom, 0.0, 60.0, 40.0, SPACING);
         let (wide, _) = origin(AREA, Edge::Bottom, 0.0, 180.0, 80.0, SPACING);
-        assert_eq!(narrow + 30.0, wide + 90.0);
+        assert_eq!(narrow, 20.0);
+        assert_eq!(wide, 20.0);
     }
 
     #[test]

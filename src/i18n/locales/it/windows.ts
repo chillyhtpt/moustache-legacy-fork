@@ -4,7 +4,8 @@ export const windows: WindowsCatalog = {
   settings: { pageHint: "Alt+↑ e Alt+↓ passano da una pagina all'altra." },
   appLanguage: { system: "Stessa lingua di Windows" },
   system: {
-    launchAtLoginBody: "Moustache si avvia in background quando accedi, pronto nell'area di notifica.",
+    launchAtLoginBody:
+      "Moustache si avvia in background quando accedi, pronto nell'area di notifica.",
     resetBody:
       "Elimina i dati locali di Moustache su questo PC e lo riavvia. Usalo se Moustache continua a non funzionare bene.",
     resetConfirmBody:

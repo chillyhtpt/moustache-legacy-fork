@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import {
   errorMessage,
   EVENTS,
+  getSettings,
   getShortcuts,
   removeShortcut,
   resetShortcuts,
@@ -60,7 +61,7 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
   const [problem, setProblem] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [holdThreshold, setHoldThreshold] = useState(500);
+  const [holdThreshold, setHoldThreshold] = useState(250);
   const [doubleTapWindow, setDoubleTapWindow] = useState(400);
   const [stuckKeyTimeout, setStuckKeyTimeout] = useState(10);
   const [presetProfile, setPresetProfile] = useState<"standard" | "developer" | "wisprCapsLock">(
@@ -68,7 +69,9 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
   );
 
   const isCapsLockBound = Boolean(
-    list?.rows.find((r) => r.action === "pushToTalk")?.shortcuts.some((k) => k.toLowerCase().includes("caps")),
+    list?.rows
+      .find((r) => r.action === "pushToTalk")
+      ?.shortcuts.some((k) => k.toLowerCase().includes("caps")),
   );
 
   const applyProfile = async (profile: "standard" | "developer" | "wisprCapsLock") => {
@@ -81,6 +84,8 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
               pushToTalk: ["CapsLock"],
               handsFree: [],
             },
+            holdThresholdMs: 250,
+            doubleTapWindowMs: 400,
           },
         });
         setHoldThreshold(250);
@@ -101,6 +106,16 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
     } catch (err: unknown) {
       setProblem(errorMessage(err));
     }
+  };
+
+  const updateTiming = (patch: {
+    holdThresholdMs?: number;
+    doubleTapWindowMs?: number;
+    stuckKeyTimeoutSecs?: number;
+  }) => {
+    void updateSettings({ shortcuts: patch }).catch((err: unknown) =>
+      setProblem(errorMessage(err)),
+    );
   };
 
   // Conflict detection
@@ -125,8 +140,26 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
 
   const load = useCallback(() => {
     getShortcuts()
-      .then(setList)
+      .then((next) => {
+        setList(next);
+        const ptt = next.rows.find((r) => r.action === "pushToTalk")?.shortcuts ?? [];
+        const hf = next.rows.find((r) => r.action === "handsFree")?.shortcuts ?? [];
+        if (ptt.some((k) => k.toLowerCase().includes("caps")) && hf.length === 0) {
+          setPresetProfile("wisprCapsLock");
+        } else if (ptt.some((k) => k === "⌃⌥" || k === "Ctrl+Alt")) {
+          setPresetProfile("developer");
+        } else {
+          setPresetProfile("standard");
+        }
+      })
       .catch((err: unknown) => setProblem(errorMessage(err)));
+    getSettings()
+      .then((settings) => {
+        setHoldThreshold(settings.shortcuts.holdThresholdMs);
+        setDoubleTapWindow(settings.shortcuts.doubleTapWindowMs);
+        setStuckKeyTimeout(settings.shortcuts.stuckKeyTimeoutSecs);
+      })
+      .catch(() => undefined);
   }, []);
   useEffect(load, [load]);
   useTauriEvent(EVENTS.settings, load);
@@ -284,6 +317,7 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
                 </span>
               </div>
               <select
+                aria-label="Shortcut Profile"
                 value={presetProfile}
                 onChange={(e) =>
                   void applyProfile(e.target.value as "standard" | "developer" | "wisprCapsLock")
@@ -304,11 +338,16 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
               </div>
               <input
                 type="range"
+                aria-label="Push-to-Talk Hold Duration"
                 min="150"
                 max="800"
                 step="25"
                 value={holdThreshold}
-                onChange={(e) => setHoldThreshold(Number(e.target.value))}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  setHoldThreshold(value);
+                  updateTiming({ holdThresholdMs: value });
+                }}
                 className="w-full h-1.5 bg-muted rounded-lg appearance-none cursor-pointer accent-brand"
               />
               <span className="text-[10px] text-muted-foreground">
@@ -325,11 +364,16 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
               </div>
               <input
                 type="range"
+                aria-label="Hands-Free Double-Tap Window"
                 min="200"
                 max="600"
                 step="20"
                 value={doubleTapWindow}
-                onChange={(e) => setDoubleTapWindow(Number(e.target.value))}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  setDoubleTapWindow(value);
+                  updateTiming({ doubleTapWindowMs: value });
+                }}
                 className="w-full h-1.5 bg-muted rounded-lg appearance-none cursor-pointer accent-brand"
               />
             </div>
@@ -343,8 +387,13 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
                 </span>
               </div>
               <select
+                aria-label="Stuck-Key Safety Timeout"
                 value={stuckKeyTimeout}
-                onChange={(e) => setStuckKeyTimeout(Number(e.target.value))}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  setStuckKeyTimeout(value);
+                  updateTiming({ stuckKeyTimeoutSecs: value });
+                }}
                 className="rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
               >
                 <option value={5}>5 seconds</option>

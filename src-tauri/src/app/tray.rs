@@ -30,10 +30,12 @@ const PRIVACY_DOT: [u8; 3] = if cfg!(target_os = "windows") {
     [0, 0, 0]
 };
 const OPEN_ID: &str = "open";
+const SETTINGS_ID: &str = "tray-settings";
 pub const SHORTCUTS_ID: &str = "shortcuts";
 const PASTE_LAST_ID: &str = "paste-last";
 pub const COPY_LAST_ID: &str = "copy-last";
 const PRIVACY_ID: &str = "privacy-mode";
+const UPGRADE_ID: &str = "tray-upgrade";
 const RESTART_ID: &str = "restart";
 pub const QUIT_ID: &str = "quit";
 
@@ -52,9 +54,17 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> tauri::Res
         .show_menu_on_left_click(!TRAY_CLICK_OPENS_WINDOW)
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN_ID => window::show_main(app),
+            SETTINGS_ID => {
+                window::show_main(app);
+                let _ = app.emit_to(window::MAIN_LABEL, NAVIGATE_EVENT, "settings");
+            }
             SHORTCUTS_ID => {
                 window::show_main(app);
                 let _ = app.emit_to(window::MAIN_LABEL, NAVIGATE_EVENT, "shortcuts");
+            }
+            UPGRADE_ID => {
+                window::show_main(app);
+                let _ = app.emit_to(window::MAIN_LABEL, NAVIGATE_EVENT, "upgrade");
             }
             PASTE_LAST_ID => send(app, Action::PasteLast),
             COPY_LAST_ID => send(app, Action::CopyLast),
@@ -118,17 +128,20 @@ fn menu<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> tauri::Result<Me
     };
     let [paste_keys, copy_keys, quit_keys] = TRAY_ACCELERATORS;
     let paste_available = PASTE_LAST_AVAILABLE.load(Ordering::Relaxed);
+    let copy_available = COPY_LAST_AVAILABLE.load(Ordering::Relaxed);
     log::debug!("tray menu: paste last transcript enabled: {paste_available}");
     let open = item(OPEN_ID, t!("tray.open"), true, None)?;
+    let settings_item = item(SETTINGS_ID, t!("menu.settings"), true, None)?;
     let shortcuts = item(SHORTCUTS_ID, t!("tray.shortcuts"), true, None)?;
     let update = updates::menu_item(app)?;
+    let upgrade_manager = item(UPGRADE_ID, "Upgrade Manager…".into(), true, None)?;
     let paste_last = item(
         PASTE_LAST_ID,
         t!("tray.pasteLast"),
         paste_available,
         paste_keys,
     )?;
-    let copy_last = item(COPY_LAST_ID, t!("tray.copyLast"), true, copy_keys)?;
+    let copy_last = item(COPY_LAST_ID, t!("tray.copyLast"), copy_available, copy_keys)?;
     let privacy = CheckMenuItem::with_id(
         app,
         PRIVACY_ID,
@@ -143,6 +156,7 @@ fn menu<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> tauri::Result<Me
         app,
         &[
             &open,
+            &settings_item,
             &shortcuts,
             &PredefinedMenuItem::separator(app)?,
             &paste_last,
@@ -151,6 +165,7 @@ fn menu<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> tauri::Result<Me
             &privacy,
             &PredefinedMenuItem::separator(app)?,
             &update,
+            &upgrade_manager,
             &restart,
             &quit,
         ],

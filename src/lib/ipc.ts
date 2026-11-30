@@ -316,7 +316,12 @@ export interface Settings {
     pressEnterPromptSeen: boolean;
   };
   /** Bindings per action ("pushToTalk", "transform:<id>"), e.g. ["Fn", "Mouse4"]; missing means the defaults. */
-  shortcuts: { bindings: Record<string, string[]> };
+  shortcuts: {
+    bindings: Record<string, string[]>;
+    holdThresholdMs: number;
+    doubleTapWindowMs: number;
+    stuckKeyTimeoutSecs: number;
+  };
   notices: {
     commandModeOffCount: number;
     commandModeOffDay: string;
@@ -409,6 +414,9 @@ export interface SettingsPatch {
   };
   shortcuts?: {
     bindings?: Record<string, string[]>;
+    holdThresholdMs?: number;
+    doubleTapWindowMs?: number;
+    stuckKeyTimeoutSecs?: number;
   };
 }
 
@@ -681,7 +689,7 @@ export const flowBarLayout = (width: number, height: number): Promise<void> =>
 export const flowBarDrag = (ended: boolean): Promise<void> => invoke("flow_bar_drag", { ended });
 
 /** Mirrors `commands::dictation::FlowBarAction`: the Flow Bar's right-click menu. */
-export type FlowBarAction = "pasteLast" | "history" | "settings" | "hide";
+export type FlowBarAction = "pasteLast" | "history" | "settings" | "upgrade" | "hide";
 
 export const flowBarAction = (action: FlowBarAction): Promise<void> =>
   invoke("flow_bar_action", { action });
@@ -887,6 +895,60 @@ export const moveToApplications = (): Promise<void> => invoke("move_to_applicati
 
 export const quitApp = (): Promise<void> => invoke("quit_app");
 
+/** Mirrors `app::updates::Status`. */
+export type NativeUpdateStatus =
+  "unconfigured" | "idle" | "checking" | "available" | "downloading" | "ready" | "restarting";
+
+/** Mirrors `app::updates::UpdateSnapshot`. */
+export interface UpdateStatusSnapshot {
+  currentVersion: string;
+  configured: boolean;
+  status: NativeUpdateStatus;
+  availableVersion: string | null;
+  releaseNotes: string | null;
+  releaseDate: string | null;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  upToDate: boolean;
+  error: string | null;
+}
+
+/** Mirrors `commands::updates::ReleaseAsset`. */
+export interface ReleaseAsset {
+  name: string;
+  downloadUrl: string;
+  size: number;
+}
+
+/** Mirrors `commands::updates::GithubRelease`. */
+export interface GithubRelease {
+  tagName: string;
+  version: string;
+  name: string;
+  body: string;
+  publishedAt: string;
+  prerelease: boolean;
+  htmlUrl: string;
+  assets: ReleaseAsset[];
+}
+
+export const getUpdateStatus = (): Promise<UpdateStatusSnapshot> =>
+  invoke<UpdateStatusSnapshot>("get_update_status");
+
+export const checkForUpdates = (autoDownload = false): Promise<UpdateStatusSnapshot> =>
+  invoke<UpdateStatusSnapshot>("check_for_updates", { autoDownload });
+
+export const downloadUpdate = (): Promise<UpdateStatusSnapshot> =>
+  invoke<UpdateStatusSnapshot>("download_update");
+
+export const installUpdate = (): Promise<UpdateStatusSnapshot> =>
+  invoke<UpdateStatusSnapshot>("install_update");
+
+export const fetchGithubReleases = (): Promise<GithubRelease[]> =>
+  invoke<GithubRelease[]>("fetch_github_releases");
+
+export const openReleaseUrl = (url: string): Promise<void> => invoke("open_release_url", { url });
+
 /** Event names emitted by src-tauri/src/app/events.rs. */
 export const EVENTS = {
   state: "dictation://state",
@@ -904,6 +966,7 @@ export const EVENTS = {
   flowBarHover: "flow-bar://hover",
   history: "history://changed",
   health: "app://health",
+  updateStatus: "updates://status",
   mainVisible: "app://main-visible",
 } as const;
 

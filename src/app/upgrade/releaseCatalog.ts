@@ -2,10 +2,39 @@ import type { ReleaseVersion } from "./types";
 
 export const RELEASES_CATALOG: ReleaseVersion[] = [
   {
+    version: "1.2.0",
+    releaseDate: "2026-11-30",
+    channel: "stable",
+    title:
+      "Moustache 1.2.0 - Crisp Floating Mic, Auto Language Detection, Faster Transcription & Real Updater",
+    highlights: [
+      "Floating Mic (Flow Bar) Overhaul: Pixel-crisp DPI rendering without subpixel blur, exact corner/edge alignment where dropped, and stable multi-monitor behavior.",
+      "Automatic Language Selection: Dictation now detects spoken languages automatically out of the box while honoring preferred regional spelling variants.",
+      "Faster Local Transcription: Single-pass greedy decoding, tighter Whisper audio context (128/256), cached state reuse, and snappier 1.0s hands-free auto-stop.",
+      "Logical Menu Organization: Cleanly grouped Sidebar, logically ordered Settings tabs, enhanced Flow Bar right-click menu, and synchronized Tray states.",
+      "Real Built-in Upgrade Manager: Live signed updates via GitHub Releases with real download progress, restart-to-apply, and GitHub release history.",
+    ],
+    changelog: `### What's New in Moustache 1.2.0:
+- **Floating Mic (Flow Bar)**:
+  - Removed GPU layer scaling blur and backdrop-filter artifacts for crisp edges at any Windows/macOS DPI.
+  - Removed the 200px corner dead zone so the pill stays where you drop it along any edge.
+  - Prevented mid-dictation or mid-hover monitor jumps.
+- **Automatic Language Selection**:
+  - Defaults to automatic spoken-language detection (with automatic migration from v1 single-language setups).
+- **Faster Transcription**:
+  - Single-pass greedy decoding (temperature_inc = 0), tighter audio context windows, reduced VAD lead/tail padding, and 1.0s hands-free silence timeout.
+- **Logical Menus & Built-in Updater**:
+  - Unified sidebar, settings order, Flow Bar menu, and tray menu.
+  - Connected Upgrade Manager directly to Tauri's signed updater + GitHub Releases feed.`,
+    isCurrent: true,
+    downloadSize: "GitHub Release",
+  },
+  {
     version: "1.1.5",
     releaseDate: "2026-11-02",
     channel: "stable",
-    title: "Moustache 1.1.5 - Ultra-Fast Dictation, OpenRouter, Hetzner Inference & Floating Mic Overhaul",
+    title:
+      "Moustache 1.1.5 - Ultra-Fast Dictation, OpenRouter, Hetzner Inference & Floating Mic Overhaul",
     highlights: [
       "Downloadable Kolibri Speech Engine: Integrated ultra-fast 32MB quantized Kolibri speech engine alongside optimized Whisper audio context for blazing dictation speeds.",
       "OpenRouter AI Provider: Added OpenRouter with free community models (Llama 3.3 70B, DeepSeek R1, Qwen 2.5 72B) and best-value paid models (DeepSeek V3, Gemini 2.0 Flash).",
@@ -30,7 +59,7 @@ export const RELEASES_CATALOG: ReleaseVersion[] = [
   - Eliminated unwanted scroll wheel / scrollbar behavior with explicit overflow suppression.
 - **Navigation Cleanup**:
   - Removed duplicate Upgrade Manager view from the Help page.`,
-    isCurrent: true,
+    isCurrent: false,
     downloadSize: "49.8 MB",
   },
   {

@@ -283,16 +283,23 @@ fn follow_interface_language(settings: &SettingsStore, preferred: Option<String>
     settings.on_change(Box::new(move |settings| apply(&settings.app.language)));
 }
 
-/// On first launch the Mac's language becomes the language to dictate in.
+/// On first launch, enable automatic language detection and record the OS
+/// locale variant (e.g. en-GB vs en-US) for spelling preferences.
 fn first_languages(settings: &SettingsStore, locale: Option<&str>) {
     let languages = settings.get().languages;
-    if languages.auto_detect || !languages.selected.is_empty() {
+    if !languages.selected.is_empty() {
         return;
     }
-    let id = locale
+    let selected: Vec<String> = locale
         .and_then(lang::catalog::from_locale)
-        .unwrap_or_else(|| "en-US".to_owned());
-    if let Err(error) = settings.update(&serde_json::json!({"languages": {"selected": [id]}})) {
+        .into_iter()
+        .collect();
+    if let Err(error) = settings.update(&serde_json::json!({
+        "languages": {
+            "autoDetect": true,
+            "selected": selected
+        }
+    })) {
         log::warn!("could not set the first language: {error}");
     }
 }

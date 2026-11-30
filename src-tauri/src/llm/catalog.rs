@@ -102,13 +102,11 @@ const GROQ: &[ModelOption] = &[
     model("qwen/qwen3.8-27b", "Qwen 3.8 27B", Note::Preview),
 ];
 
-const HETZNER: &[ModelOption] = &[
-    model(
-        "Qwen/Qwen3.6-35B-A3B-FP8",
-        "Qwen 3.6 35B FP8 (MoE)",
-        Note::FastestRecommended,
-    ),
-];
+const HETZNER: &[ModelOption] = &[model(
+    "Qwen/Qwen3.6-35B-A3B-FP8",
+    "Qwen 3.6 35B FP8 (MoE)",
+    Note::FastestRecommended,
+)];
 
 const OPENROUTER: &[ModelOption] = &[
     // Free models
@@ -158,11 +156,7 @@ const OPENROUTER: &[ModelOption] = &[
         "Claude 3.5 Haiku (High Speed)",
         Note::Recommended,
     ),
-    model(
-        "openai/gpt-4o-mini",
-        "GPT-4o Mini",
-        Note::Recommended,
-    ),
+    model("openai/gpt-4o-mini", "GPT-4o Mini", Note::Recommended),
 ];
 
 const OPENAI_STT: &[ModelOption] = &[

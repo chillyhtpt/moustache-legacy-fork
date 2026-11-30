@@ -55,9 +55,7 @@ impl LlmSource for Providers {
             }
             LlmProviderId::OpenAi => Arc::new(OpenAi::new(client, openai::BASE_URL, key, model)),
             LlmProviderId::Groq => Arc::new(Groq::new(client, groq::BASE_URL, key, model)),
-            LlmProviderId::Hetzner => {
-                Arc::new(Hetzner::new(client, hetzner::BASE_URL, key, model))
-            }
+            LlmProviderId::Hetzner => Arc::new(Hetzner::new(client, hetzner::BASE_URL, key, model)),
             LlmProviderId::OpenRouter => {
                 Arc::new(OpenRouter::new(client, openrouter::BASE_URL, key, model))
             }

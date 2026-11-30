@@ -55,6 +55,9 @@ pub trait HotkeyBackend: Send {
     /// recording, no shortcut fires and input is reported as
     /// `HotkeyEvent::Recording` (KEYS-01).
     fn set_recording(&mut self, _recording: Option<Recording>) {}
+    /// Updates how long a non-recording shortcut may stay held before
+    /// stuck-key recovery releases it.
+    fn set_stuck_timeout(&mut self, _timeout: Duration) {}
     fn stop(&mut self);
 }
 

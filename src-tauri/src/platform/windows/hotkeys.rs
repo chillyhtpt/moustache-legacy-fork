@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use handy_keys::{Hotkey, Key, KeyEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 
 use super::hook::{Filter, Hooks};
 use crate::hotkeys::{
@@ -34,17 +35,29 @@ pub enum RawInput {
     Click,
 }
 
-#[derive(Default)]
 struct Shared {
     matcher: Matcher,
     recording: Option<Recording>,
     protected: Vec<Action>,
+    stuck_after: Duration,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            matcher: Matcher::default(),
+            recording: None,
+            protected: Vec::new(),
+            stuck_after: STUCK_AFTER,
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct WinHotkeys {
     filter: Arc<Mutex<Filter>>,
     shared: Arc<Mutex<Shared>>,
+    caps_lock_bound: bool,
     worker: Option<Worker>,
 }
 
@@ -88,10 +101,26 @@ impl HotkeyBackend for WinHotkeys {
             filter.hotkeys = blocked_hotkeys(bindings);
         }
         filter.buttons = blocked_buttons(bindings);
+        let caps_lock = bindings
+            .iter()
+            .any(|binding| binding.trigger.key() == Some(Key::CapsLock));
+        if caps_lock && !self.caps_lock_bound {
+            // Ensure Caps Lock starts un-toggled when newly bound (tagged so the hook ignores it).
+            unsafe {
+                if GetKeyState(i32::from(super::keycode::VK_CAPITAL)) & 1 != 0 {
+                    super::input::tap_key(super::keycode::VK_CAPITAL);
+                }
+            }
+        }
+        self.caps_lock_bound = caps_lock;
     }
 
     fn set_protected(&mut self, actions: &[Action]) {
         lock(&self.shared).protected = actions.to_vec();
+    }
+
+    fn set_stuck_timeout(&mut self, timeout: Duration) {
+        lock(&self.shared).stuck_after = timeout;
     }
 
     fn set_recording(&mut self, recording: Option<Recording>) {
@@ -173,9 +202,10 @@ fn handle(shared: &mut Shared, input: RawInput) -> Vec<HotkeyEvent> {
 
 fn tick(shared: &mut Shared) -> Vec<HotkeyEvent> {
     let protected = shared.protected.clone();
+    let stuck_after = shared.stuck_after;
     shared
         .matcher
-        .release_stuck(Instant::now(), STUCK_AFTER, &protected)
+        .release_stuck(Instant::now(), stuck_after, &protected)
         .into_iter()
         .map(to_event)
         .collect()

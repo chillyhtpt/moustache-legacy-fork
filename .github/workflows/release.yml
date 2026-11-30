@@ -1,0 +1,288 @@
+name: Build and Release Moustache
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (NSIS + Updater)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: latest
+          run_install: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Frontend Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows Bundle
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $env:CARGO_TARGET_DIR = 'C:\st'
+          $env:GGML_NATIVE = 'OFF'
+          $env:GGML_AVX = 'ON'
+          $env:GGML_AVX2 = 'ON'
+          $env:GGML_BMI2 = 'ON'
+          $env:GGML_FMA = 'ON'
+          $env:GGML_F16C = 'ON'
+          if ([string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            pnpm tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          } else {
+            pnpm tauri build --bundles nsis
+          }
+
+      - name: Collect Windows Artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          $files = Get-ChildItem -Path "C:\st\release\bundle\nsis\*" -Include *.exe, *.exe.sig -ErrorAction SilentlyContinue
+          if (-not $files) {
+            $files = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*" -Include *.exe, *.exe.sig -ErrorAction SilentlyContinue
+          }
+          if (-not $files) {
+            Write-Error "No Windows NSIS artifacts found"
+            exit 1
+          }
+          foreach ($f in $files) {
+            Copy-Item $f.FullName -Destination "dist-windows/"
+            Write-Host "Collected: $($f.Name)"
+          }
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          path: dist-windows/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (DMG + Updater)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: latest
+          run_install: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Frontend Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build macOS Bundle
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            pnpm tauri build --bundles dmg,app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          else
+            pnpm tauri build --bundles dmg,app
+          fi
+
+      - name: Collect macOS Artifacts
+        run: |
+          mkdir -p dist-macos
+          find src-tauri/target/release/bundle target/release/bundle -type f \( -name "*.dmg" -o -name "*.app.tar.gz" -o -name "*.app.tar.gz.sig" \) -exec cp {} dist-macos/ \; 2>/dev/null || true
+          ls -la dist-macos
+          if [ -z "$(ls -A dist-macos)" ]; then
+            echo "Error: No macOS artifacts found"
+            exit 1
+          fi
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-bundle
+          path: dist-macos/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (DEB + AppImage + Updater)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: latest
+          run_install: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            wget \
+            file \
+            pkg-config \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libasound2-dev \
+            libpipewire-0.3-dev \
+            libspa-0.2-dev \
+            libdbus-1-dev \
+            libx11-dev
+
+      - name: Install Frontend Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Linux Bundle
+        env:
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            pnpm tauri build --bundles deb,appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          else
+            pnpm tauri build --bundles deb,appimage
+          fi
+
+      - name: Collect Linux Artifacts
+        run: |
+          mkdir -p dist-linux
+          find src-tauri/target/release/bundle target/release/bundle -type f \( -name "*.deb" -o -name "*.AppImage" -o -name "*.AppImage.sig" \) -exec cp {} dist-linux/ \; 2>/dev/null || true
+          ls -la dist-linux
+          if [ -z "$(ls -A dist-linux)" ]; then
+            echo "Error: No Linux artifacts found"
+            exit 1
+          fi
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-bundle
+          path: dist-linux/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release & Updater Feed
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-macos, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Assemble Release Assets and latest.json
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p release-assets
+          find release-artifacts -type f -exec cp {} release-assets/ \;
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const tag = process.env.TAG_NAME;
+            const version = tag.replace(/^v/, "");
+            const repo = process.env.REPO;
+            const dir = "release-assets";
+            const files = fs.readdirSync(dir);
+            const urlFor = (name) =>
+              `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`;
+            const platforms = {};
+
+            const addPlatform = (key, binExt, sigExt) => {
+              const sigFile = files.find((f) => f.endsWith(sigExt));
+              if (!sigFile) return;
+              const binName = sigFile.slice(0, -".sig".length);
+              if (!files.includes(binName)) return;
+              platforms[key] = {
+                signature: fs.readFileSync(path.join(dir, sigFile), "utf8").trim(),
+                url: urlFor(binName),
+              };
+            };
+
+            addPlatform("windows-x86_64", ".exe", ".exe.sig");
+            addPlatform("darwin-aarch64", ".app.tar.gz", ".app.tar.gz.sig");
+            addPlatform("linux-x86_64", ".AppImage", ".AppImage.sig");
+
+            if (Object.keys(platforms).length === 0) {
+              throw new Error("No signed updater artifacts found to build latest.json");
+            }
+
+            const feed = {
+              version,
+              notes: `Moustache ${tag} — see GitHub Release notes for details.`,
+              pub_date: new Date().toISOString(),
+              platforms,
+            };
+            fs.writeFileSync(path.join(dir, "latest.json"), JSON.stringify(feed, null, 2));
+            console.log("Generated latest.json:", JSON.stringify(feed, null, 2));
+          '
+          ls -la release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
